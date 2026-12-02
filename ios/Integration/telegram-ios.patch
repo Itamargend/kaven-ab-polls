@@ -1,0 +1,2497 @@
+diff --git a/submodules/ChatListUI/BUILD b/submodules/ChatListUI/BUILD
+index 58a001c6..f439a43d 100644
+--- a/submodules/ChatListUI/BUILD
++++ b/submodules/ChatListUI/BUILD
+@@ -17,6 +17,7 @@ swift_library(
+         "//submodules/Display:Display",
+         "//submodules/Postbox:Postbox",
+         "//submodules/TelegramCore:TelegramCore",
++        "//submodules/TelegramUI/Components/KavenAbPolls",
+         "//submodules/TelegramPresentationData:TelegramPresentationData",
+         "//submodules/TelegramUIPreferences:TelegramUIPreferences",
+         "//submodules/AccountContext:AccountContext",
+diff --git a/submodules/ChatListUI/Sources/Node/ChatListItemStrings.swift b/submodules/ChatListUI/Sources/Node/ChatListItemStrings.swift
+index e6c7f146..920cc6be 100644
+--- a/submodules/ChatListUI/Sources/Node/ChatListItemStrings.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListItemStrings.swift
+@@ -5,6 +5,7 @@ import TelegramUIPreferences
+ import TelegramStringFormatting
+ import LocalizedPeerData
+ import TextFormat
++import KavenAbPolls
+ 
+ private enum MessageGroupType {
+     case photos
+@@ -465,13 +466,19 @@ public func chatListItemStrings(strings: PresentationStrings, nameDisplayOrder:
+                         }
+                     case let poll as TelegramMediaPoll:
+                         richTextPreview = nil
+-                        messageText = poll.text
+                         customEmojiRanges = []
+-                        for entity in poll.textEntities {
+-                            if case let .CustomEmoji(_, fileId) = entity.type {
+-                                let range = NSRange(location: entity.range.lowerBound, length: entity.range.upperBound - entity.range.lowerBound)
+-                                let attribute = ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: fileId, file: message.associatedMedia[EngineMedia.Id(namespace: Namespaces.Media.CloudFile, id: fileId)] as? TelegramMediaFile)
+-                                customEmojiRanges?.append((range, attribute))
++                        if KavenAbPolls.tag(of: poll) != nil {
++                            // Kaven: a poll with versions previews as "Poll with versions", not as one version's
++                            // question (see KAVEN.md).
++                            messageText = KavenAbStrings.pollWithVersions
++                        } else {
++                            messageText = poll.text
++                            for entity in poll.textEntities {
++                                if case let .CustomEmoji(_, fileId) = entity.type {
++                                    let range = NSRange(location: entity.range.lowerBound, length: entity.range.upperBound - entity.range.lowerBound)
++                                    let attribute = ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: fileId, file: message.associatedMedia[EngineMedia.Id(namespace: Namespaces.Media.CloudFile, id: fileId)] as? TelegramMediaFile)
++                                    customEmojiRanges?.append((range, attribute))
++                                }
+                             }
+                         }
+                     case let dice as TelegramMediaDice:
+diff --git a/submodules/ChatMessageInteractiveMediaBadge/Sources/ChatMessageInteractiveMediaBadge.swift b/submodules/ChatMessageInteractiveMediaBadge/Sources/ChatMessageInteractiveMediaBadge.swift
+index ddee50a8..e3eb2627 100644
+--- a/submodules/ChatMessageInteractiveMediaBadge/Sources/ChatMessageInteractiveMediaBadge.swift
++++ b/submodules/ChatMessageInteractiveMediaBadge/Sources/ChatMessageInteractiveMediaBadge.swift
+@@ -162,7 +162,9 @@ public final class ChatMessageInteractiveMediaBadge: ASDisplayNode {
+                             }
+                         }
+                         self.durationNode.attributedText = convertedText
+-                        let durationSize = self.durationNode.measure(CGSize(width: 160.0, height: 160.0))
++                        // Kaven: measure the label as wide as the background (widthForString, 240), or a longer label such
++                        // as "0:05 · Watch to the end to vote" is clipped inside its badge.
++                        let durationSize = self.durationNode.measure(CGSize(width: 240.0, height: 160.0))
+                         self.durationNode.frame = CGRect(x: 7.0 + inset, y: 2.0 + UIScreenPixel, width: durationSize.width, height: durationSize.height)
+                         currentContentSize = CGSize(width: widthForString(text.string) + 14.0 + inset, height: 18.0)
+                     
+@@ -245,7 +247,8 @@ public final class ChatMessageInteractiveMediaBadge: ASDisplayNode {
+                             transition.updateAlpha(node: sizeNode, alpha: 0.0)
+                         }
+                         
+-                        let durationSize = self.durationNode.measure(CGSize(width: 160.0, height: 160.0))
++                        // Kaven: as wide as the background (see above).
++                        let durationSize = self.durationNode.measure(CGSize(width: 240.0, height: 160.0))
+                         if let statusNode = self.mediaDownloadStatusNode {
+                             transition.updateAlpha(node: statusNode, alpha: active ? 1.0 : 0.0)
+                         }
+diff --git a/submodules/GalleryUI/BUILD b/submodules/GalleryUI/BUILD
+index 0116b061..9cecbf81 100644
+--- a/submodules/GalleryUI/BUILD
++++ b/submodules/GalleryUI/BUILD
+@@ -16,6 +16,7 @@ swift_library(
+         "//submodules/Display:Display",
+         "//submodules/Postbox:Postbox",
+         "//submodules/TelegramCore:TelegramCore",
++        "//submodules/TelegramUI/Components/KavenAbPolls",
+         "//submodules/TelegramPresentationData:TelegramPresentationData",
+         "//submodules/TextFormat:TextFormat",
+         "//submodules/AccountContext:AccountContext",
+diff --git a/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift b/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
+index 8f2dc3e1..358fa014 100644
+--- a/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
++++ b/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
+@@ -39,6 +39,7 @@ import BundleIconComponent
+ import VideoPlaybackControlsComponent
+ import PhotoResources
+ import GlassBackgroundComponent
++import KavenAbPolls
+ 
+ public enum UniversalVideoGalleryItemContentInfo {
+     case message(Message, GalleryMediaSubject?)
+@@ -969,6 +970,12 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+     private var playerStatusValue: MediaPlayerStatus?
+     private let statusDisposable = MetaDisposable()
+     
++    // Kaven: a poll version's video unlocks the vote once played to the end (see KAVEN.md).
++    private let kavenWatchDisposable = MetaDisposable()
++    private var kavenWatchTimer: SwiftSignalKit.Timer?
++    private var kavenLatestStatus: MediaPlayerStatus?
++    private var kavenWatcher: KavenAbVideoWatcher?
++    
+     private let moreButtonStateDisposable = MetaDisposable()
+     private let mediaPlaybackStateDisposable = MetaDisposable()
+     
+@@ -1201,6 +1208,8 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+     
+     deinit {
+         self.statusDisposable.dispose()
++        self.kavenWatchDisposable.dispose()
++        self.kavenWatchTimer?.invalidate()
+         self.moreButtonStateDisposable.dispose()
+         self.mediaPlaybackStateDisposable.dispose()
+         self.scrubbingFrameDisposable?.dispose()
+@@ -1618,7 +1627,39 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
+             var mediaFileStatus: Signal<MediaResourceStatus?, NoError> = .single(nil)
+             
+             var hintSeekable = false
++            self.kavenWatchTimer?.invalidate()
++            self.kavenWatchTimer = nil
++            self.kavenWatchDisposable.set(nil)
+             if let contentInfo = item.contentInfo, case let .message(message, _) = contentInfo {
++                // Kaven: watch a poll version's locked video for its end; clips of up to 30 seconds loop here instead
++                // of ending, so the position is sampled (see KAVEN.md).
++                let kavenAccountPeerId = item.context.account.peerId
++                if KavenAbPolls.lockReason(message, accountPeerId: kavenAccountPeerId) == .video {
++                    self.kavenWatcher = KavenAbVideoWatcher()
++                    self.kavenLatestStatus = nil
++                    self.kavenWatchDisposable.set((videoNode.status
++                    |> deliverOnMainQueue).start(next: { [weak self] status in
++                        self?.kavenLatestStatus = status
++                    }))
++                    let timer = SwiftSignalKit.Timer(timeout: 0.2, repeat: true, completion: { [weak self] in
++                        guard let self, let status = self.kavenLatestStatus, let watcher = self.kavenWatcher else {
++                            return
++                        }
++                        var position = status.timestamp
++                        if case .playing = status.status {
++                            position += (CACurrentMediaTime() - status.generationTimestamp) * status.baseRate
++                        }
++                        if watcher.update(position: position, duration: status.duration) {
++                            KavenAbPolls.markWatched(message, accountPeerId: kavenAccountPeerId)
++                            self.kavenWatchTimer?.invalidate()
++                            self.kavenWatchTimer = nil
++                            self.kavenWatchDisposable.set(nil)
++                        }
++                    }, queue: Queue.mainQueue())
++                    self.kavenWatchTimer = timer
++                    timer.start()
++                }
++                
+                 if message.paidContent != nil {
+                     disablePictureInPicture = true
+                 } else if Namespaces.Message.allNonRegular.contains(message.id.namespace) || message.id.namespace == Namespaces.Message.Local {
+diff --git a/submodules/TelegramUI/BUILD b/submodules/TelegramUI/BUILD
+index 116004c3..9c114dd5 100644
+--- a/submodules/TelegramUI/BUILD
++++ b/submodules/TelegramUI/BUILD
+@@ -73,6 +73,7 @@ swift_library(
+         "//submodules/Display:Display",
+         "//submodules/Postbox:Postbox",
+         "//submodules/TelegramCore:TelegramCore",
++        "//submodules/TelegramUI/Components/KavenAbPolls",
+         "//submodules/WebProxyTransport:WebProxyTransport",
+         "//submodules/MtProtoKit:MtProtoKit",
+         "//submodules/TelegramPresentationData:TelegramPresentationData",
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveMediaNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveMediaNode/BUILD
+index 2e865e2f..f23cffb6 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveMediaNode/BUILD
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveMediaNode/BUILD
+@@ -16,6 +16,7 @@ swift_library(
+         "//submodules/Display",
+         "//submodules/ComponentFlow",
+         "//submodules/TelegramCore",
++        "//submodules/TelegramUI/Components/KavenAbPolls",
+         "//submodules/TelegramPresentationData",
+         "//submodules/TelegramUIPreferences",
+         "//submodules/MediaPlayer:UniversalMediaPlayer",
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveMediaNode/Sources/ChatMessageInteractiveMediaNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveMediaNode/Sources/ChatMessageInteractiveMediaNode.swift
+index 48c8b520..d92b2dd1 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveMediaNode/Sources/ChatMessageInteractiveMediaNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveMediaNode/Sources/ChatMessageInteractiveMediaNode.swift
+@@ -36,6 +36,7 @@ import MediaResources
+ import UIKitRuntimeUtils
+ import ShimmerEffect
+ import GlassBackgroundComponent
++import KavenAbPolls
+ 
+ private let statusGlassTintColor = GlassBackgroundView.TintColor(kind: .custom(style: .default, color: UIColor(white: 0.0, alpha: 0.3)))
+ 
+@@ -2210,7 +2211,8 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
+                                 }
+                             }
+                             
+-                            if message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute }), strongSelf.extendedMediaOverlayNode == nil {
++                            // Kaven: a poll version's picture stays hidden like a spoiler until tapped (see KAVEN.md).
++                            if message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute }) || KavenAbPolls.lockReason(message, accountPeerId: context.account.peerId) == .picture, strongSelf.extendedMediaOverlayNode == nil {
+                                 strongSelf.internallyVisible = false
+                             }
+                                                         
+@@ -3182,6 +3184,15 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
+                     badgeContent = .text(inset: 0.0, backgroundColor: backgroundColor, foregroundColor: foregroundColor, text: NSAttributedString(string: duration), iconName: nil)
+                 }
+             }
++            // Kaven: while a poll version's video locks the vote, its badge says to watch it to the end (see KAVEN.md).
++            if let context = self.context, KavenAbPolls.lockReason(message, accountPeerId: context.account.peerId) == .video {
++                switch badgeContent {
++                case let .text(inset, backgroundColor, foregroundColor, text, iconName):
++                    badgeContent = .text(inset: inset, backgroundColor: backgroundColor, foregroundColor: foregroundColor, text: NSAttributedString(string: text.string + " · " + KavenAbStrings.watchHint), iconName: iconName)
++                case let .mediaDownload(backgroundColor, foregroundColor, duration, size, muted, active):
++                    badgeContent = .mediaDownload(backgroundColor: backgroundColor, foregroundColor: foregroundColor, duration: duration + " · " + KavenAbStrings.watchHint, size: size, muted: muted, active: active)
++                }
++            }
+             self.badgeNode?.isGlass = self.isBubblelessGlassPlates
+             self.badgeNode?.update(theme: theme, content: badgeContent, mediaDownloadState: mediaDownloadState, animated: animated)
+         } else if let badgeNode = self.badgeNode {
+@@ -3191,7 +3202,8 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
+         
+         var icon: ExtendedMediaOverlayNode.Icon?
+         var displaySpoiler = false
+-        
++        var kavenVoteLocked = false
++
+         var extendedMedia: TelegramExtendedMedia?
+         if let invoice, let selectedMedia = invoice.extendedMedia {
+             extendedMedia = selectedMedia
+@@ -3214,6 +3226,10 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
+             displaySpoiler = true
+         } else if message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute }) {
+             displaySpoiler = true
++        } else if let context = self.context, KavenAbPolls.lockReason(message, accountPeerId: context.account.peerId) == .picture {
++            // Kaven: a poll version's picture is blurred until tapped, and the vote waits for the tap (see KAVEN.md).
++            displaySpoiler = true
++            kavenVoteLocked = true
+         } else if isSecretMedia {
+             displaySpoiler = true
+         } else if let context = self.context, message.isSensitiveContent(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) {
+@@ -3237,6 +3253,16 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
+                     if message.isSensitiveContent(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) {
+                         self.activateAgeRestrictedMedia?()
+                     } else {
++                        // Kaven: the tap on a poll version's picture is remembered and logged, and unlocks the
++                        // vote. The message is read at tap time: a just-posted poll changes its ID once the server
++                        // confirms it. A tap on the hint pill doesn't clear the dust by itself, so clear it here.
++                        let currentMessage = self.message?._asMessage() ?? message
++                        if KavenAbPolls.lockReason(currentMessage, accountPeerId: context.account.peerId) == .picture {
++                            KavenAbPolls.markRevealed(currentMessage, accountPeerId: context.account.peerId)
++                            Queue.mainQueue().async { [weak self] in
++                                self?.extendedMediaOverlayNode?.reveal(animated: true)
++                            }
++                        }
+                         self.internallyVisible = true
+                         self.extendedMediaOverlayNode?.isRevealed = true
+                         self.updateVisibility()
+@@ -3278,6 +3304,9 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
+                 }
+                 extendedMediaOverlayNode.dustNode.revealOnTap = true
+             }
++            if kavenVoteLocked {
++                viewText = KavenAbStrings.revealHint
++            }
+             extendedMediaOverlayNode.update(size: self.imageNode.frame.size, text: viewText, imageSignal: self.currentBlurredImageSignal, imageFrame: self.imageNode.view.convert(self.imageNode.bounds, to: extendedMediaOverlayNode.view), corners: self.currentImageArguments?.corners)
+         } else if let extendedMediaOverlayNode = self.extendedMediaOverlayNode {
+             self.extendedMediaOverlayNode = nil
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageMediaBubbleContentNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatMessageMediaBubbleContentNode/BUILD
+index 54f5c9ef..527257a5 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageMediaBubbleContentNode/BUILD
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageMediaBubbleContentNode/BUILD
+@@ -14,6 +14,7 @@ swift_library(
+         "//submodules/Display",
+         "//submodules/SSignalKit/SwiftSignalKit",
+         "//submodules/TelegramCore",
++        "//submodules/TelegramUI/Components/KavenAbPolls",
+         "//submodules/TelegramUIPreferences",
+         "//submodules/TelegramPresentationData",
+         "//submodules/AccountContext",
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessageMediaBubbleContentNode/Sources/ChatMessageMediaBubbleContentNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessageMediaBubbleContentNode/Sources/ChatMessageMediaBubbleContentNode.swift
+index beba1a10..5c3a4dc8 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageMediaBubbleContentNode/Sources/ChatMessageMediaBubbleContentNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageMediaBubbleContentNode/Sources/ChatMessageMediaBubbleContentNode.swift
+@@ -16,6 +16,7 @@ import ChatMessageInteractiveMediaNode
+ import ChatControllerInteraction
+ import InvisibleInkDustNode
+ import TelegramUniversalVideoContent
++import KavenAbPolls
+ 
+ public class ChatMessageMediaBubbleContentNode: ChatMessageBubbleContentNode {
+     override public var supportsMosaic: Bool {
+@@ -247,6 +248,12 @@ public class ChatMessageMediaBubbleContentNode: ChatMessageBubbleContentNode {
+                 }
+             }
+                         
++            // Kaven: a poll version's video unlocks the vote once played to the end in the full-screen player, so it
++            // doesn't play muted in the chat meanwhile (see KAVEN.md).
++            if KavenAbPolls.lockReason(item.message, accountPeerId: item.context.account.peerId) == .video {
++                automaticPlayback = false
++            }
++            
+             if let extendedMedia, case let .full(media) = extendedMedia {
+                 if let telegramImage = media as? TelegramMediaImage {
+                     if shouldDownloadMediaAutomatically(settings: item.controllerInteraction.automaticMediaDownloadSettings, peerType: item.associatedData.automaticDownloadPeerType, networkType: item.associatedData.automaticDownloadNetworkType, authorPeerId: item.message.author?.id, contactsPeerIds: item.associatedData.contactsPeerIds, media: .image(telegramImage)) {
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/BUILD b/submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/BUILD
+index 95c4a7b2..05a3584c 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/BUILD
++++ b/submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/BUILD
+@@ -14,6 +14,7 @@ swift_library(
+         "//submodules/Crc32",
+         "//submodules/Display",
+         "//submodules/TelegramCore",
++        "//submodules/TelegramUI/Components/KavenAbPolls",
+         "//submodules/TextFormat",
+         "//submodules/UrlEscaping",
+         "//submodules/SSignalKit/SwiftSignalKit",
+diff --git a/submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/Sources/ChatMessagePollBubbleContentNode.swift b/submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/Sources/ChatMessagePollBubbleContentNode.swift
+index 1c21c74d..2fccf1ab 100644
+--- a/submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/Sources/ChatMessagePollBubbleContentNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/Sources/ChatMessagePollBubbleContentNode.swift
+@@ -30,6 +30,7 @@ import PlainButtonComponent
+ import LottieComponent
+ import UndoUI
+ import TelegramStringFormatting
++import KavenAbPolls
+ 
+ private final class ChatMessagePollOptionRadioNodeParameters: NSObject {
+     let timestamp: Double
+@@ -2618,14 +2619,19 @@ public class ChatMessagePollBubbleContentNode: ChatMessageBubbleContentNode {
+         }
+         
+         let canAlwaysViewResults = poll.isCreator
+-        if !hasSelection || (canAlwaysViewResults && selectedOpaqueIdentifiers.isEmpty) {
++        let canCompareKaven = KavenAbPolls.canCompareResults(item.message)
++        if !hasSelection || ((canAlwaysViewResults || canCompareKaven) && selectedOpaqueIdentifiers.isEmpty) {
+             if !Namespaces.Message.allNonRegular.contains(item.message.id.namespace) {
+-                switch poll.publicity {
+-                case .public:
++                if canCompareKaven {
+                     item.controllerInteraction.requestOpenMessagePollResults(item.message.id, pollId)
+-                case .anonymous:
+-                    self.isPreviewingResults = !self.isPreviewingResults
+-                    item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
++                } else {
++                    switch poll.publicity {
++                    case .public:
++                        item.controllerInteraction.requestOpenMessagePollResults(item.message.id, pollId)
++                    case .anonymous:
++                        self.isPreviewingResults = !self.isPreviewingResults
++                        item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
++                    }
+                 }
+             }
+         } else if !selectedOpaqueIdentifiers.isEmpty {
+@@ -2818,8 +2824,8 @@ public class ChatMessagePollBubbleContentNode: ChatMessageBubbleContentNode {
+                 let textInsets = UIEdgeInsets(top: 2.0, left: 0.0, bottom: 5.0, right: 0.0)
+                 
+                 let (textLayout, textApply) = makeTextLayout(TextNodeLayoutArguments(attributedString: attributedText, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: textConstrainedSize, alignment: .natural, cutout: nil, insets: textInsets))
+-                let typeText: String
+-                
++                var typeText: String
++
+                 var avatarPeers: [EnginePeer] = []
+                 if let poll = poll {
+                     for peerId in poll.results.recentVoters {
+@@ -2851,6 +2857,21 @@ public class ChatMessagePollBubbleContentNode: ChatMessageBubbleContentNode {
+                 } else {
+                     typeText = item.presentationData.strings.MessagePoll_LabelAnonymous
+                 }
++                // Kaven: readers are told the poll has versions (see KAVEN.md), plus question number when multi-question.
++                if let poll = poll, let kavenTag = KavenAbPolls.tag(of: poll) {
++                    var kavenLabel = KavenAbStrings.pollWithVersions
++                    let qCount = KavenAbPolls.questionCount(peerId: message.id.peerId, groupId: kavenTag.groupId, accountPeerId: item.context.account.peerId, minCount: kavenTag.questionIndex + 1)
++                    if qCount > 1 {
++                        kavenLabel = "\(kavenLabel) · \(KavenAbStrings.questionOf(kavenTag.questionIndex + 1, total: qCount))"
++                    } else if kavenTag.questionIndex > 0 {
++                        kavenLabel = "\(kavenLabel) · \(KavenAbStrings.questionNum(kavenTag.questionIndex + 1))"
++                    }
++                    if isPollEffectivelyClosed(message: EngineMessage(message), poll: poll) {
++                        typeText = typeText + " · " + kavenLabel
++                    } else {
++                        typeText = kavenLabel
++                    }
++                }
+                 let (typeLayout, typeApply) = makeTypeLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: typeText, font: labelsFont, textColor: messageTheme.secondaryTextColor), backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: textConstrainedSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+                 
+                 let votersString: String?
+@@ -2878,7 +2899,9 @@ public class ChatMessagePollBubbleContentNode: ChatMessageBubbleContentNode {
+                 let (votersLayout, votersApply) = makeVotersLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: votersString ?? "", font: labelsFont, textColor: messageTheme.secondaryTextColor), backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: textConstrainedSize, alignment: .natural, cutout: nil, insets: textInsets))
+                                 
+                 let viewResultsString: String
+-                if let poll, let totalVoters = poll.results.totalVoters {
++                if KavenAbPolls.canCompareResults(message) {
++                    viewResultsString = KavenAbStrings.compareVersions
++                } else if let poll, let totalVoters = poll.results.totalVoters {
+                     if case .public = poll.publicity {
+                         viewResultsString = item.presentationData.strings.MessagePoll_ViewVotes(compactNumericCountString(Int(totalVoters), decimalSeparator: item.presentationData.dateTimeFormat.decimalSeparator)).string
+                     } else {
+@@ -3602,7 +3625,8 @@ public class ChatMessagePollBubbleContentNode: ChatMessageBubbleContentNode {
+             }
+         }
+         
+-        if !disableAllActions && hasSelection && !hasResults && (!canAlwaysViewResults || hasSelectedOptions) && poll.pollId.namespace == Namespaces.Media.CloudPoll {
++        let canCompareKaven = KavenAbPolls.canCompareResults(item.message)
++        if !disableAllActions && hasSelection && !hasResults && ((!canAlwaysViewResults && !canCompareKaven) || hasSelectedOptions) && poll.pollId.namespace == Namespaces.Media.CloudPoll {
+             self.votersNode.isHidden = true
+             self.buttonViewResultsTextNode.isHidden = true
+             self.buttonSaveTextNode.isHidden = true
+@@ -3612,11 +3636,15 @@ public class ChatMessagePollBubbleContentNode: ChatMessageBubbleContentNode {
+             self.buttonNode.isUserInteractionEnabled = !isPollActionInProgress
+         } else {
+             let shouldShowViewResultsButton: Bool
+-            switch poll.publicity {
+-            case .public:
+-                shouldShowViewResultsButton = hasResults || (canAlwaysViewResults && hasAnyVotes)
+-            case .anonymous:
+-                shouldShowViewResultsButton = canAlwaysViewResults && hasAnyVotes && !hasVoted
++            if canCompareKaven {
++                shouldShowViewResultsButton = true
++            } else {
++                switch poll.publicity {
++                case .public:
++                    shouldShowViewResultsButton = hasResults || (canAlwaysViewResults && hasAnyVotes)
++                case .anonymous:
++                    shouldShowViewResultsButton = canAlwaysViewResults && hasAnyVotes && !hasVoted
++                }
+             }
+             
+             if shouldShowViewResultsButton, !disableAllActions {
+diff --git a/submodules/TelegramUI/Components/ComposePollScreen/BUILD b/submodules/TelegramUI/Components/ComposePollScreen/BUILD
+index c261fedc..465f712e 100644
+--- a/submodules/TelegramUI/Components/ComposePollScreen/BUILD
++++ b/submodules/TelegramUI/Components/ComposePollScreen/BUILD
+@@ -14,6 +14,7 @@ swift_library(
+         "//submodules/AsyncDisplayKit",
+         "//submodules/Display",
+         "//submodules/TelegramCore",
++        "//submodules/TelegramUI/Components/KavenAbPolls",
+         "//submodules/TelegramPresentationData",
+         "//submodules/ItemListUI",
+         "//submodules/AccountContext",
+@@ -63,6 +64,9 @@ swift_library(
+         "//submodules/CountrySelectionUI",
+         "//submodules/TelegramUI/Components/ShareWithPeersScreen",
+         "//submodules/ChatTextLinkEditUI",
++        "//submodules/TelegramUI/Components/SegmentControlComponent",
++        "//submodules/PhotoResources",
++        "//submodules/RadialStatusNode",
+     ],
+     visibility = [
+         "//visibility:public",
+diff --git a/submodules/TelegramUI/Components/ComposePollScreen/Sources/ComposePollScreen.swift b/submodules/TelegramUI/Components/ComposePollScreen/Sources/ComposePollScreen.swift
+index 83708606..c28bcef8 100644
+--- a/submodules/TelegramUI/Components/ComposePollScreen/Sources/ComposePollScreen.swift
++++ b/submodules/TelegramUI/Components/ComposePollScreen/Sources/ComposePollScreen.swift
+@@ -37,6 +37,10 @@ import LocationUI
+ import CountrySelectionUI
+ import ShareWithPeersScreen
+ import ChatTextLinkEditUI
++import SegmentControlComponent
++import PhotoResources
++import RadialStatusNode
++import KavenAbPolls
+ 
+ public final class ComposedPoll {
+     public struct Text {
+@@ -68,6 +72,11 @@ public final class ComposedPoll {
+     public let deadlineTimeout: Int32?
+     public let deadlineDate: Int32?
+     public let usedCustomEmojiFiles: [Int64: TelegramMediaFile]
++    /// Kaven: the other versions of a poll with versions (B, and the neutral one), plus follow-up questions,
++    /// each sent as its own poll after this one (Q1 version A) (see KAVEN.md).
++    public let kavenVersions: [ComposedPoll]
++    public let kavenQuestionCount: Int
++    public let kavenVersionCount: Int
+ 
+     public init(
+         publicity: TelegramMediaPollPublicity,
+@@ -86,7 +95,10 @@ public final class ComposedPoll {
+         results: TelegramMediaPollResults,
+         deadlineTimeout: Int32?,
+         deadlineDate: Int32?,
+-        usedCustomEmojiFiles: [Int64: TelegramMediaFile]
++        usedCustomEmojiFiles: [Int64: TelegramMediaFile],
++        kavenVersions: [ComposedPoll] = [],
++        kavenQuestionCount: Int = 1,
++        kavenVersionCount: Int = 1
+     ) {
+         self.publicity = publicity
+         self.kind = kind
+@@ -105,6 +117,9 @@ public final class ComposedPoll {
+         self.deadlineTimeout = deadlineTimeout
+         self.deadlineDate = deadlineDate
+         self.usedCustomEmojiFiles = usedCustomEmojiFiles
++        self.kavenVersions = kavenVersions
++        self.kavenQuestionCount = kavenQuestionCount
++        self.kavenVersionCount = kavenVersionCount
+     }
+ }
+ 
+@@ -252,7 +267,48 @@ final class ComposePollScreenComponent: Component {
+         private var restrictToSubscribers: Bool = false
+         private var limitByCountry: Bool = false
+         private var limitToCountries: [String] = []
+-        
++
++        // Kaven: A/B poll versions (see KAVEN.md). Only one thing changes per poll: wording, picture or video.
++        private enum KavenTestMode: Int, Hashable {
++            case wording = 0
++            case picture = 1
++            case video = 2
++        }
++        private var kavenVersionsOn: Bool = false
++        private var kavenTestMode: KavenTestMode = .wording
++        private let kavenGroupId: String = KavenAbTag.newGroupId()
++        private let kavenVersionsToggleSection = ComponentView<Empty>()
++        private let kavenModeControl = ComponentView<Empty>()
++        private let kavenModeHint = ComponentView<Empty>()
++        private let kavenVersionBInputState = TextFieldComponent.ExternalState()
++        private let kavenVersionBFieldTag = NSObject()
++        private var kavenVersionBMedia: AttachedMedia?
++        private var kavenNeutralMedia: AttachedMedia?
++        private var cachedKavenVersionsIcon: UIImage?
++        private final class KavenExtraOptionState {
++            let id: Int
++            let inputState = TextFieldComponent.ExternalState()
++            let fieldTag = NSObject()
++            init(id: Int) {
++                self.id = id
++            }
++        }
++        private final class KavenExtraQuestionState {
++            let id: Int
++            let questionInputState = TextFieldComponent.ExternalState()
++            let questionFieldTag = NSObject()
++            var options: [KavenExtraOptionState]
++            var nextOptionId: Int = 3
++            init(id: Int) {
++                self.id = id
++                self.options = [KavenExtraOptionState(id: 1), KavenExtraOptionState(id: 2)]
++            }
++        }
++        private var kavenExtraQuestions: [KavenExtraQuestionState] = []
++        private var nextKavenExtraQuestionId: Int = 1
++        private var kavenExtraQuestionSections: [Int: ComponentView<Empty>] = [:]
++        private let kavenAddQuestionSection = ComponentView<Empty>()
++
+         private var currentLocale: Locale?
+         private var didSetupCountries = false
+         
+@@ -350,6 +406,8 @@ final class ComposePollScreenComponent: Component {
+         deinit {
+             self.pollDescriptionMedia?.uploadDisposable?.dispose()
+             self.quizAnswerMedia?.uploadDisposable?.dispose()
++            self.kavenVersionBMedia?.uploadDisposable?.dispose()
++            self.kavenNeutralMedia?.uploadDisposable?.dispose()
+             for option in self.pollOptions {
+                 option.media?.uploadDisposable?.dispose()
+             }
+@@ -484,6 +542,14 @@ final class ComposePollScreenComponent: Component {
+             case optionsNeeded
+             case quizCorrectOptionNeeded
+             case countriesNeeded
++            // Kaven: a poll with versions (see KAVEN.md).
++            case kavenVersionBNeeded
++            case kavenPicturesNeeded
++            case kavenVideosNeeded
++            case kavenWordingNoMedia
++            case kavenExtraQuestionNeeded(Int)
++            case kavenAnswerMediaNotAllowed
++            case kavenTooManyAnswers
+         }
+         
+         var hasAnyData: Bool {
+@@ -507,6 +573,9 @@ final class ComposePollScreenComponent: Component {
+             if self.quizAnswerMedia != nil {
+                 return true
+             }
++            if self.kavenVersionsOn && (self.kavenVersionBInputState.hasText || self.kavenVersionBMedia != nil || self.kavenNeutralMedia != nil || !self.kavenExtraQuestions.isEmpty) {
++                return true
++            }
+             return false
+         }
+         
+@@ -514,16 +583,60 @@ final class ComposePollScreenComponent: Component {
+             if self.pollTextInputState.text.length == 0 {
+                 return .questionNeeded
+             }
+-                        
++            if self.kavenVersionsOn {
++                switch self.kavenTestMode {
++                case .wording:
++                    if self.pollDescriptionMedia != nil {
++                        return .kavenWordingNoMedia
++                    }
++                    if self.kavenVersionBInputState.text.length == 0 {
++                        return .kavenVersionBNeeded
++                    }
++                case .picture:
++                    if self.kavenMediaForCurrentMode(self.pollDescriptionMedia) == nil
++                        || self.kavenMediaForCurrentMode(self.kavenVersionBMedia) == nil {
++                        return .kavenPicturesNeeded
++                    }
++                case .video:
++                    if self.kavenMediaForCurrentMode(self.pollDescriptionMedia) == nil
++                        || self.kavenMediaForCurrentMode(self.kavenVersionBMedia) == nil {
++                        return .kavenVideosNeeded
++                    }
++                }
++                for (qIdx, eq) in self.kavenExtraQuestions.enumerated() {
++                    let qStr = eq.questionInputState.text.string.trimmingCharacters(in: .whitespacesAndNewlines)
++                    let validOptions = eq.options.filter { !$0.inputState.text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
++                    if qStr.isEmpty || validOptions.count < 2 {
++                        return .kavenExtraQuestionNeeded(qIdx + 2)
++                    }
++                }
++            }
++            let kavenVersionCount = self.kavenVersionCount
++
+             var mappedOptions: [TelegramMediaPollOption] = []
+             var selectedQuizOptions: [Data] = []
++            var selectedQuizOptionIndices: [Int] = []
+             for pollOption in self.pollOptions {
+                 if pollOption.textInputState.text.length == 0 {
+                     continue
+                 }
+-                let optionData = "\(mappedOptions.count)".data(using: .utf8)!
++                let optionData: Data
++                if self.kavenVersionsOn {
++                    // Kaven: each answer carries the tag in its option bytes. An answer with media can't (the
++                    // server picks those bytes), so in a poll with versions only the questions have pictures.
++                    if pollOption.media != nil {
++                        return .kavenAnswerMediaNotAllowed
++                    }
++                    guard let tagData = KavenAbTag.encode(answerIndex: mappedOptions.count, groupId: self.kavenGroupId, questionIndex: 0, version: KavenAbTag.versionA, versionCount: kavenVersionCount) else {
++                        return .kavenTooManyAnswers
++                    }
++                    optionData = tagData
++                } else {
++                    optionData = "\(mappedOptions.count)".data(using: .utf8)!
++                }
+                 if self.selectedQuizOptionIds.contains(pollOption.id) {
+                     selectedQuizOptions.append(optionData)
++                    selectedQuizOptionIndices.append(mappedOptions.count)
+                 }
+                 var entities: [MessageTextEntity] = []
+                 for entity in generateChatInputTextEntities(pollOption.textInputState.text) {
+@@ -625,43 +738,226 @@ final class ComposePollScreenComponent: Component {
+                 }
+             }
+             
+-            if let media = self.pollDescriptionMedia, media.requiresUpload {
++            let versionAMedia: AttachedMedia?
++            if self.kavenVersionsOn {
++                versionAMedia = self.kavenMediaForCurrentMode(self.pollDescriptionMedia)
++            } else {
++                versionAMedia = self.pollDescriptionMedia
++            }
++            if let media = versionAMedia, media.requiresUpload {
+                 return .isUploading
+             }
+-            
+-            return .ready(ComposedPoll(
+-                publicity: self.isAnonymous ? .anonymous : .public,
+-                kind: mappedKind,
+-                openAnswers: self.canAddOptions,
+-                revotingDisabled: !self.canRevote,
+-                shuffleAnswers: self.shuffleOptions,
+-                hideResultsUntilClose: self.hideResults,
+-                restrictToSubscribers: self.restrictToSubscribers,
+-                limitToCountries: self.limitByCountry ? self.limitToCountries : [],
+-                text: ComposedPoll.Text(string: self.pollTextInputState.text.string, entities: textEntities),
+-                description: ComposedPoll.Text(string: self.pollDescriptionInputState.text.string, entities: descriptionEntities),
+-                media: self.pollDescriptionMedia?.media,
++
++            let results = TelegramMediaPollResults(
++                voters: nil,
++                totalVoters: nil,
++                recentVoters: [],
++                solution: mappedSolution.flatMap { mappedSolution in
++                    return TelegramMediaPollResults.Solution(
++                        text: mappedSolution.0,
++                        entities: mappedSolution.1,
++                        media: mappedSolution.2?.media
++                    )
++                },
++                hasUnseenVotes: false,
++                canViewStats: false
++            )
++            let questionText = ComposedPoll.Text(string: self.pollTextInputState.text.string, entities: textEntities)
++            let description = ComposedPoll.Text(string: self.pollDescriptionInputState.text.string, entities: descriptionEntities)
++
++            func makePoll(
++                text: ComposedPoll.Text,
++                pollDescription: ComposedPoll.Text = description,
++                pollKind: TelegramMediaPollKind = mappedKind,
++                pollResults: TelegramMediaPollResults = results,
++                media: AnyMediaReference?,
++                options: [TelegramMediaPollOption],
++                correctAnswers: [Data]?,
++                kavenVersions: [ComposedPoll],
++                kavenQuestionCount: Int = 1,
++                kavenVersionCount: Int = 1
++            ) -> ComposedPoll {
++                return ComposedPoll(
++                    publicity: self.isAnonymous ? .anonymous : .public,
++                    kind: pollKind,
++                    openAnswers: self.canAddOptions,
++                    revotingDisabled: !self.canRevote,
++                    shuffleAnswers: self.shuffleOptions,
++                    hideResultsUntilClose: self.limitDuration && self.hideResults,
++                    restrictToSubscribers: self.restrictToSubscribers,
++                    limitToCountries: self.limitByCountry ? self.limitToCountries : [],
++                    text: text,
++                    description: pollDescription,
++                    media: media,
++                    options: options,
++                    correctAnswers: correctAnswers,
++                    results: pollResults,
++                    deadlineTimeout: deadlineTimeout,
++                    deadlineDate: deadlineDate,
++                    usedCustomEmojiFiles: usedCustomEmojiFiles,
++                    kavenVersions: kavenVersions,
++                    kavenQuestionCount: kavenQuestionCount,
++                    kavenVersionCount: kavenVersionCount
++                )
++            }
++
++            // Kaven: versions B and N are copies of version A with their own wording or media and tags (see KAVEN.md).
++            // Follow-up questions (Q2..Q10) follow after Q1, one poll per version with the same groupId and questionIndex.
++            var kavenVersions: [ComposedPoll] = []
++            if self.kavenVersionsOn {
++                let versionBMedia = self.kavenMediaForCurrentMode(self.kavenVersionBMedia)
++                let neutralMedia = self.kavenMediaForCurrentMode(self.kavenNeutralMedia)
++                let versionBText: ComposedPoll.Text
++                if self.kavenTestMode == .wording {
++                    versionBText = ComposedPoll.Text(string: self.kavenVersionBInputState.text.string, entities: self.kavenCustomEmojiEntities(self.kavenVersionBInputState.text))
++                } else {
++                    versionBText = questionText
++                }
++                var versions: [(Character, ComposedPoll.Text, AttachedMedia?)] = [(KavenAbTag.versionB, versionBText, versionBMedia)]
++                if kavenVersionCount == 3 {
++                    versions.append((KavenAbTag.versionNeutral, questionText, neutralMedia))
++                }
++                for (version, versionText, media) in versions {
++                    if let media, media.requiresUpload {
++                        return .isUploading
++                    }
++                    var versionOptions: [TelegramMediaPollOption] = []
++                    for (index, option) in mappedOptions.enumerated() {
++                        guard let tagData = KavenAbTag.encode(answerIndex: index, groupId: self.kavenGroupId, questionIndex: 0, version: version, versionCount: kavenVersionCount) else {
++                            return .kavenTooManyAnswers
++                        }
++                        versionOptions.append(TelegramMediaPollOption(
++                            text: option.text,
++                            entities: option.entities,
++                            opaqueIdentifier: tagData,
++                            media: nil,
++                            date: nil,
++                            addedBy: nil
++                        ))
++                    }
++                    let versionCorrectAnswers = mappedCorrectAnswers.map { _ in
++                        return selectedQuizOptionIndices.map { versionOptions[$0].opaqueIdentifier }
++                    }
++                    kavenVersions.append(makePoll(text: versionText, media: media?.media, options: versionOptions, correctAnswers: versionCorrectAnswers, kavenVersions: []))
++                }
++
++                let allVersions: [Character] = kavenVersionCount == 3
++                    ? [KavenAbTag.versionA, KavenAbTag.versionB, KavenAbTag.versionNeutral]
++                    : [KavenAbTag.versionA, KavenAbTag.versionB]
++                let extraKind: TelegramMediaPollKind = .poll(multipleAnswers: self.effectiveIsMultiAnswer)
++                let emptyDescription = ComposedPoll.Text(string: "", entities: [])
++                let emptyResults = TelegramMediaPollResults(voters: nil, totalVoters: nil, recentVoters: [], solution: nil, hasUnseenVotes: false, canViewStats: false)
++                for (eqIdx, eq) in self.kavenExtraQuestions.enumerated() {
++                    let qIndex = eqIdx + 1
++                    let eqText = ComposedPoll.Text(
++                        string: eq.questionInputState.text.string.trimmingCharacters(in: .whitespacesAndNewlines),
++                        entities: self.kavenCustomEmojiEntities(eq.questionInputState.text)
++                    )
++                    let nonEmptyOptions = eq.options.filter { !$0.inputState.text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
++                    for version in allVersions {
++                        var eqPollOptions: [TelegramMediaPollOption] = []
++                        for (optIdx, opt) in nonEmptyOptions.enumerated() {
++                            guard let tagData = KavenAbTag.encode(answerIndex: optIdx, groupId: self.kavenGroupId, questionIndex: qIndex, version: version, versionCount: kavenVersionCount) else {
++                                return .kavenTooManyAnswers
++                            }
++                            eqPollOptions.append(TelegramMediaPollOption(
++                                text: opt.inputState.text.string.trimmingCharacters(in: .whitespacesAndNewlines),
++                                entities: self.kavenCustomEmojiEntities(opt.inputState.text),
++                                opaqueIdentifier: tagData,
++                                media: nil,
++                                date: nil,
++                                addedBy: nil
++                            ))
++                        }
++                        kavenVersions.append(makePoll(
++                            text: eqText,
++                            pollDescription: emptyDescription,
++                            pollKind: extraKind,
++                            pollResults: emptyResults,
++                            media: nil,
++                            options: eqPollOptions,
++                            correctAnswers: nil,
++                            kavenVersions: []
++                        ))
++                    }
++                }
++            }
++
++            let totalQuestions = self.kavenVersionsOn ? (1 + self.kavenExtraQuestions.count) : 1
++            let totalVersions = self.kavenVersionsOn ? kavenVersionCount : 1
++            return .ready(makePoll(
++                text: questionText,
++                media: versionAMedia?.media,
+                 options: mappedOptions,
+                 correctAnswers: mappedCorrectAnswers,
+-                results: TelegramMediaPollResults(
+-                    voters: nil,
+-                    totalVoters: nil,
+-                    recentVoters: [],
+-                    solution: mappedSolution.flatMap { mappedSolution in
+-                        return TelegramMediaPollResults.Solution(
+-                            text: mappedSolution.0,
+-                            entities: mappedSolution.1,
+-                            media: mappedSolution.2?.media
+-                        )
+-                    },
+-                    hasUnseenVotes: false,
+-                    canViewStats: false
+-                ),
+-                deadlineTimeout: deadlineTimeout,
+-                deadlineDate: deadlineDate,
+-                usedCustomEmojiFiles: usedCustomEmojiFiles
++                kavenVersions: kavenVersions,
++                kavenQuestionCount: totalQuestions,
++                kavenVersionCount: totalVersions
+             ))
+         }
++
++        /// Kaven: 3 when the neutral version has a picture or video matching the active mode, else 2 (A and B).
++        private var kavenVersionCount: Int {
++            if self.kavenTestMode != .wording && self.kavenMediaForCurrentMode(self.kavenNeutralMedia) != nil {
++                return 3
++            }
++            return 2
++        }
++
++        private static func kavenIsPicture(_ media: AnyMediaReference?) -> Bool {
++            return media?.media is TelegramMediaImage
++        }
++
++        private static func kavenIsVideo(_ media: AnyMediaReference?) -> Bool {
++            if let file = media?.media as? TelegramMediaFile, file.isVideo {
++                return true
++            }
++            return false
++        }
++
++        private func kavenMediaForCurrentMode(_ attached: AttachedMedia?) -> AttachedMedia? {
++            guard let attached else {
++                return nil
++            }
++            switch self.kavenTestMode {
++            case .wording:
++                return nil
++            case .picture:
++                return Self.kavenIsPicture(attached.media) ? attached : nil
++            case .video:
++                return Self.kavenIsVideo(attached.media) ? attached : nil
++            }
++        }
++
++        private func kavenShowError(_ text: String) {
++            guard let component = self.component, let controller = self.environment?.controller() else {
++                return
++            }
++            let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
++            let overlay = UndoOverlayController(
++                presentationData: presentationData,
++                content: .info(title: nil, text: text, timeout: nil, customUndoText: nil),
++                position: .bottom,
++                action: { _ in
++                    return false
++                }
++            )
++            controller.present(overlay, in: .current)
++            HapticFeedback().error()
++        }
++
++        private func kavenCustomEmojiEntities(_ text: NSAttributedString) -> [MessageTextEntity] {
++            var entities: [MessageTextEntity] = []
++            for entity in generateChatInputTextEntities(text) {
++                switch entity.type {
++                case .CustomEmoji:
++                    entities.append(entity)
++                default:
++                    break
++                }
++            }
++            return entities
++        }
+         
+         func attemptNavigation(complete: @escaping () -> Void) -> Bool {
+             guard let component = self.component else {
+@@ -877,7 +1173,12 @@ final class ComposePollScreenComponent: Component {
+                     textInputStates.append((textInputView, self.quizAnswerTextInputState))
+                 }
+             }
+-            
++            if self.kavenVersionsOn && self.kavenTestMode == .wording {
++                if let textInputView = self.pollTextSection.findTaggedView(tag: self.kavenVersionBFieldTag) as? ListComposePollOptionComponent.View {
++                    textInputStates.append((textInputView, self.kavenVersionBInputState))
++                }
++            }
++
+             return textInputStates
+         }
+         
+@@ -885,6 +1186,9 @@ final class ComposePollScreenComponent: Component {
+             case description
+             case quizAnswer
+             case pollOption(PollOption)
++            // Kaven: the picture of version B or of the neutral version (see KAVEN.md).
++            case kavenVersionB
++            case kavenNeutral
+         }
+ 
+         private func attachedMedia(for subject: MediaAttachSubject) -> AttachedMedia? {
+@@ -895,6 +1199,10 @@ final class ComposePollScreenComponent: Component {
+                 return self.quizAnswerMedia
+             case let .pollOption(pollOption):
+                 return pollOption.media
++            case .kavenVersionB:
++                return self.kavenVersionBMedia
++            case .kavenNeutral:
++                return self.kavenNeutralMedia
+             }
+         }
+ 
+@@ -906,6 +1214,10 @@ final class ComposePollScreenComponent: Component {
+                 self.quizAnswerMedia = media
+             case let .pollOption(pollOption):
+                 pollOption.media = media
++            case .kavenVersionB:
++                self.kavenVersionBMedia = media
++            case .kavenNeutral:
++                self.kavenNeutralMedia = media
+             }
+         }
+         
+@@ -921,21 +1233,39 @@ final class ComposePollScreenComponent: Component {
+                 return
+             }
+ 
+-            guard replace || !self.openAttachMediaContextMenu(subject: subject) else {
++            let isKavenMediaSubject: Bool
++            switch subject {
++            case .description, .kavenVersionB, .kavenNeutral:
++                isKavenMediaSubject = self.kavenVersionsOn && self.kavenTestMode != .wording
++            default:
++                isKavenMediaSubject = false
++            }
++
++            let hasMatchingExistingMedia: Bool
++            if isKavenMediaSubject {
++                hasMatchingExistingMedia = self.kavenMediaForCurrentMode(self.attachedMedia(for: subject)) != nil
++            } else {
++                hasMatchingExistingMedia = self.attachedMedia(for: subject) != nil
++            }
++            if !replace && hasMatchingExistingMedia && self.openAttachMediaContextMenu(subject: subject) {
+                 return
+             }
+             
+             var availableButtons: [AttachmentButtonType]
+             switch subject {
+-            case .description, .quizAnswer:
++            case .description:
++                availableButtons = isKavenMediaSubject ? [.gallery] : [.gallery, .file, .location]
++            case .quizAnswer:
+                 availableButtons = [.gallery, .file, .location]
++            case .kavenVersionB, .kavenNeutral:
++                availableButtons = [.gallery]
+             default:
+                 availableButtons = [.gallery, .sticker, .location, .link]
+             }
+-            
++
+             let pollAttachmentSubject: PollAttachmentSubject
+             switch subject {
+-            case .description:
++            case .description, .kavenVersionB, .kavenNeutral:
+                 pollAttachmentSubject = .description
+             case .quizAnswer:
+                 pollAttachmentSubject = .quizAnswer
+@@ -963,6 +1293,16 @@ final class ComposePollScreenComponent: Component {
+                 guard let self, let media = mediaReferences.first else {
+                     return
+                 }
++                if isKavenMediaSubject {
++                    if self.kavenTestMode == .picture && !Self.kavenIsPicture(media) {
++                        self.kavenShowError(KavenAbStrings.pickPictureError)
++                        return
++                    }
++                    if self.kavenTestMode == .video && !Self.kavenIsVideo(media) {
++                        self.kavenShowError(KavenAbStrings.pickVideoError)
++                        return
++                    }
++                }
+                 let attachedMedia = AttachedMedia(media: media)
+                 self.setAttachedMedia(attachedMedia, for: subject)
+                 self.uploadAttachedMediaIfNeeded(attachedMedia)
+@@ -1545,7 +1885,8 @@ final class ComposePollScreenComponent: Component {
+                 self.cachedDurationIcon = renderSettingsIcon(name: "Item List/Icons/Timer", backgroundColors: [UIColor(rgb: 0xFF453A)])
+                 self.cachedSubscribersIcon = renderSettingsIcon(name: "Item List/Icons/Profile", backgroundColors: [UIColor(rgb: 0x0A84FF)])
+                 self.cachedCountryIcon = renderSettingsIcon(name: "Item List/Icons/Flag", backgroundColors: [UIColor(rgb: 0xFF9F0A)])
+-                
++                self.cachedKavenVersionsIcon = renderSettingsIcon(name: "Item List/Icons/Stats", backgroundColors: [UIColor(rgb: 0x32ADE6)])
++
+                 self.cachedEmptyIcon = generateSingleColorImage(size: CGSize(width: 30.0, height: 30.0), color: .clear)
+                 
+                 if let isQuiz = component.isQuiz, isQuiz {
+@@ -1574,7 +1915,50 @@ final class ComposePollScreenComponent: Component {
+             var contentHeight: CGFloat = 0.0
+             contentHeight += environment.navigationHeight
+             contentHeight += topInset
+-            
++
++            // Kaven: when A/B Test is toggled on in a channel, show the [Wording | Picture | Video] mode pill
++            // and 1-line explainer right at the top of the sheet, immediately above the Question card.
++            if isChannel {
++                let kavenModeSize = self.kavenModeControl.update(
++                    transition: transition,
++                    component: AnyComponent(SegmentControlComponent(
++                        theme: SegmentControlComponent.Theme(theme: theme),
++                        items: [
++                            SegmentControlComponent.Item(id: AnyHashable(KavenTestMode.wording), title: KavenAbStrings.modeWording),
++                            SegmentControlComponent.Item(id: AnyHashable(KavenTestMode.picture), title: KavenAbStrings.modePicture),
++                            SegmentControlComponent.Item(id: AnyHashable(KavenTestMode.video), title: KavenAbStrings.modeVideo)
++                        ],
++                        selectedId: AnyHashable(self.kavenTestMode),
++                        fillWidth: true,
++                        action: { [weak self] id in
++                            guard let self, let mode = id.base as? KavenTestMode, mode != self.kavenTestMode else {
++                                return
++                            }
++                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
++                            self.deactivateInput()
++                            self.kavenTestMode = mode
++                            self.state?.updated(transition: .spring(duration: 0.35))
++                        }
++                    )),
++                    environment: {},
++                    containerSize: CGSize(width: availableSize.width - sideInset - rightSideInset, height: 36.0)
++                )
++                let kavenModeFrame = CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: kavenModeSize)
++                if let kavenModeView = self.kavenModeControl.view {
++                    if kavenModeView.superview == nil {
++                        self.scrollView.addSubview(kavenModeView)
++                        self.kavenModeControl.parentState = state
++                    }
++                    transition.setFrame(view: kavenModeView, frame: kavenModeFrame)
++                    transition.setAlpha(view: kavenModeView, alpha: self.kavenVersionsOn ? 1.0 : 0.0)
++                    kavenModeView.isUserInteractionEnabled = self.kavenVersionsOn
++                }
++
++                if self.kavenVersionsOn {
++                    contentHeight += kavenModeSize.height + 16.0
++                }
++            }
++
+             var pollTextSectionItems: [AnyComponentWithIdentity<Empty>] = []
+             pollTextSectionItems.append(AnyComponentWithIdentity(id: 0, component: AnyComponent(ListComposePollOptionComponent(
+                 externalState: self.pollTextInputState,
+@@ -1607,42 +1991,171 @@ final class ComposePollScreenComponent: Component {
+                 tag: self.pollTextFieldTag
+             ))))
+             self.resetPollText = nil
+-            
+-            var pollDescriptionAttachment: ListComposePollOptionComponent.Attachment
+-            pollDescriptionAttachment = .init(media: self.pollDescriptionMedia?.media, progress: self.pollDescriptionMedia?.progress, alwaysDisplayAttachButton: true)
+-            
+-            pollTextSectionItems.append(AnyComponentWithIdentity(id: 1, component: AnyComponent(ListComposePollOptionComponent(
+-                externalState: self.pollDescriptionInputState,
+-                context: component.context,
+-                theme: theme,
+-                strings: environment.strings,
+-                resetText: nil,
+-                assumeIsEditing: self.inputMediaNodeTargetTag === self.pollDescriptionFieldTag,
+-                characterLimit: 1024,
+-                attachment: pollDescriptionAttachment,
+-                emptyLineHandling: .allowed,
+-                returnKeyType: .default,
+-                backspaceKeyAction: nil,
+-                selection: nil,
+-                inputMode: self.currentInputMode,
+-                toggleInputMode: { [weak self] in
+-                    guard let self else {
+-                        return
+-                    }
+-                    switch self.currentInputMode {
+-                    case .keyboard:
+-                        self.currentInputMode = .emoji
+-                    case .emoji:
+-                        self.currentInputMode = .keyboard
++
++            let pollTextHeaderTitle: String
++            let pollTextFooterText: String?
++            if isChannel && self.kavenVersionsOn {
++                switch self.kavenTestMode {
++                case .wording:
++                    pollTextHeaderTitle = KavenAbStrings.questionHeaderWording
++                    pollTextFooterText = nil
++                    pollTextSectionItems.append(AnyComponentWithIdentity(id: "wordingB", component: AnyComponent(ListComposePollOptionComponent(
++                        externalState: self.kavenVersionBInputState,
++                        context: component.context,
++                        theme: theme,
++                        strings: environment.strings,
++                        resetText: nil,
++                        assumeIsEditing: self.inputMediaNodeTargetTag === self.kavenVersionBFieldTag,
++                        characterLimit: component.initialData.maxPollTextLength,
++                        attachment: nil,
++                        emptyLineHandling: .allowed,
++                        returnKeyType: .default,
++                        backspaceKeyAction: nil,
++                        selection: nil,
++                        inputMode: self.currentInputMode,
++                        toggleInputMode: { [weak self] in
++                            guard let self else {
++                                return
++                            }
++                            switch self.currentInputMode {
++                            case .keyboard:
++                                self.currentInputMode = .emoji
++                            case .emoji:
++                                self.currentInputMode = .keyboard
++                            }
++                            self.state?.updated(transition: .spring(duration: 0.4))
++                        },
++                        attachAction: nil,
++                        tag: self.kavenVersionBFieldTag
++                    ))))
++                case .picture, .video:
++                    let isVideo = self.kavenTestMode == .video
++                    pollTextHeaderTitle = KavenAbStrings.questionHeaderShared
++                    pollTextFooterText = nil
++                    let rows: [(String, String, UIColor, String, Bool, MediaAttachSubject, AttachedMedia?)] = [
++                        (
++                            "mediaA",
++                            "A",
++                            UIColor(rgb: 0x2AABEE),
++                            isVideo ? KavenAbStrings.versionAVideo : KavenAbStrings.versionAPicture,
++                            false,
++                            .description,
++                            self.kavenMediaForCurrentMode(self.pollDescriptionMedia)
++                        ),
++                        (
++                            "mediaB",
++                            "B",
++                            UIColor(rgb: 0x2ECC71),
++                            isVideo ? KavenAbStrings.versionBVideo : KavenAbStrings.versionBPicture,
++                            false,
++                            .kavenVersionB,
++                            self.kavenMediaForCurrentMode(self.kavenVersionBMedia)
++                        ),
++                        (
++                            "mediaN",
++                            "N",
++                            UIColor(rgb: 0x8E99A4),
++                            isVideo ? KavenAbStrings.neutralVideo : KavenAbStrings.neutralPicture,
++                            true,
++                            .kavenNeutral,
++                            self.kavenMediaForCurrentMode(self.kavenNeutralMedia)
++                        )
++                    ]
++                    for (rowId, badgeLetter, badgeColor, rowTitle, optional, subject, attached) in rows {
++                        let subtitle: String?
++                        if let attached {
++                            if attached.progress != nil {
++                                subtitle = KavenAbStrings.uploading
++                            } else {
++                                subtitle = nil
++                            }
++                        } else if optional {
++                            subtitle = isVideo ? KavenAbStrings.pickVideoOptional : KavenAbStrings.pickPictureOptional
++                        } else {
++                            subtitle = isVideo ? KavenAbStrings.pickVideo : KavenAbStrings.pickPicture
++                        }
++                        var titleStackItems: [AnyComponentWithIdentity<Empty>] = [
++                            AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
++                                text: .plain(NSAttributedString(
++                                    string: rowTitle,
++                                    font: Font.semibold(presentationData.listsFontSize.baseDisplaySize * 15.5 / 17.0),
++                                    textColor: theme.list.itemPrimaryTextColor
++                                )),
++                                maximumNumberOfLines: 1
++                            )))
++                        ]
++                        if let subtitle {
++                            titleStackItems.append(AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
++                                text: .plain(NSAttributedString(
++                                    string: subtitle,
++                                    font: Font.regular(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0),
++                                    textColor: theme.list.itemSecondaryTextColor
++                                )),
++                                maximumNumberOfLines: 1
++                            ))))
++                        }
++                        pollTextSectionItems.append(AnyComponentWithIdentity(id: rowId, component: AnyComponent(ListActionItemComponent(
++                            theme: theme,
++                            style: .glass,
++                            title: AnyComponent(VStack(titleStackItems, alignment: .left, spacing: 2.0)),
++                            verticalAlignment: .middle,
++                            contentInsets: UIEdgeInsets(top: 10.0, left: 0.0, bottom: 10.0, right: 0.0),
++                            leftIcon: .custom(AnyComponentWithIdentity(id: rowId, component: AnyComponent(KavenVersionBadgeComponent(
++                                letter: badgeLetter,
++                                color: badgeColor
++                            ))), false),
++                            icon: ListActionItemComponent.Icon(component: AnyComponentWithIdentity(id: 0, component: AnyComponent(KavenMediaThumbComponent(
++                                context: component.context,
++                                theme: theme,
++                                media: attached?.media,
++                                progress: attached?.progress
++                            )))),
++                            accessory: .none,
++                            action: { [weak self] _ in
++                                self?.openAttachedMedia(subject: subject)
++                            }
++                        ))))
+                     }
+-                    self.state?.updated(transition: .spring(duration: 0.4))
+-                },
+-                attachAction: { [weak self] in
+-                    self?.openAttachedMedia(subject: .description)
+-                },
+-                tag: self.pollDescriptionFieldTag
+-            ))))
+-            
++                }
++            } else {
++                pollTextHeaderTitle = environment.strings.CreatePoll_TextHeader
++                pollTextFooterText = nil
++                var pollDescriptionAttachment: ListComposePollOptionComponent.Attachment
++                pollDescriptionAttachment = .init(media: self.pollDescriptionMedia?.media, progress: self.pollDescriptionMedia?.progress, alwaysDisplayAttachButton: true)
++
++                pollTextSectionItems.append(AnyComponentWithIdentity(id: 1, component: AnyComponent(ListComposePollOptionComponent(
++                    externalState: self.pollDescriptionInputState,
++                    context: component.context,
++                    theme: theme,
++                    strings: environment.strings,
++                    resetText: nil,
++                    assumeIsEditing: self.inputMediaNodeTargetTag === self.pollDescriptionFieldTag,
++                    characterLimit: 1024,
++                    attachment: pollDescriptionAttachment,
++                    emptyLineHandling: .allowed,
++                    returnKeyType: .default,
++                    backspaceKeyAction: nil,
++                    selection: nil,
++                    inputMode: self.currentInputMode,
++                    toggleInputMode: { [weak self] in
++                        guard let self else {
++                            return
++                        }
++                        switch self.currentInputMode {
++                        case .keyboard:
++                            self.currentInputMode = .emoji
++                        case .emoji:
++                            self.currentInputMode = .keyboard
++                        }
++                        self.state?.updated(transition: .spring(duration: 0.4))
++                    },
++                    attachAction: { [weak self] in
++                        self?.openAttachedMedia(subject: .description)
++                    },
++                    tag: self.pollDescriptionFieldTag
++                ))))
++            }
++
+             let pollTextSectionSize = self.pollTextSection.update(
+                 transition: transition,
+                 component: AnyComponent(ListSectionComponent(
+@@ -1650,13 +2163,22 @@ final class ComposePollScreenComponent: Component {
+                     style: .glass,
+                     header: AnyComponent(MultilineTextComponent(
+                         text: .plain(NSAttributedString(
+-                            string: environment.strings.CreatePoll_TextHeader,
++                            string: pollTextHeaderTitle,
+                             font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                             textColor: theme.list.freeTextColor
+                         )),
+                         maximumNumberOfLines: 0
+                     )),
+-                    footer: nil,
++                    footer: pollTextFooterText.map { footerString in
++                        AnyComponent(MultilineTextComponent(
++                            text: .plain(NSAttributedString(
++                                string: footerString,
++                                font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
++                                textColor: theme.list.freeTextColor
++                            )),
++                            maximumNumberOfLines: 0
++                        ))
++                    },
+                     items: pollTextSectionItems
+                 )),
+                 environment: {},
+@@ -1669,9 +2191,15 @@ final class ComposePollScreenComponent: Component {
+                     self.pollTextSection.parentState = state
+                 }
+                 transition.setFrame(view: pollTextSectionView, frame: pollTextSectionFrame)
+-                
++
+                 if let itemView = pollTextSectionView.itemView(id: 0) as? ListComposePollOptionComponent.View {
+-                    itemView.updateCustomPlaceholder(value: environment.strings.CreatePoll_TextPlaceholder, size: itemView.bounds.size, transition: .immediate)
++                    let qPlaceholder = (isChannel && self.kavenVersionsOn && self.kavenTestMode == .wording)
++                        ? KavenAbStrings.versionAWordingPlaceholder
++                        : environment.strings.CreatePoll_TextPlaceholder
++                    itemView.updateCustomPlaceholder(value: qPlaceholder, size: itemView.bounds.size, transition: .immediate)
++                }
++                if let itemView = pollTextSectionView.itemView(id: "wordingB") as? ListComposePollOptionComponent.View {
++                    itemView.updateCustomPlaceholder(value: KavenAbStrings.versionBWordingPlaceholder, size: itemView.bounds.size, transition: .immediate)
+                 }
+                 if let itemView = pollTextSectionView.itemView(id: 1) as? ListComposePollOptionComponent.View {
+                     itemView.updateCustomPlaceholder(value: environment.strings.CreatePoll_DescriptionPlaceholder, size: itemView.bounds.size, transition: .immediate)
+@@ -2017,6 +2545,330 @@ final class ComposePollScreenComponent: Component {
+             contentHeight += pollOptionsSectionFooterSize.height
+             contentHeight += sectionSpacing
+                         
++            if isChannel {
++                // Kaven: extra follow-up questions (Q2..Q10), "+ Add question", and "Preview A/B test"
++                // sit cleanly between Poll Options and Settings when A/B Test is on.
++                var validExtraIds = Set<Int>()
++                if self.kavenVersionsOn {
++                    for (eqIdx, eq) in self.kavenExtraQuestions.enumerated() {
++                        validExtraIds.insert(eq.id)
++                        let sectionView: ComponentView<Empty>
++                        if let existing = self.kavenExtraQuestionSections[eq.id] {
++                            sectionView = existing
++                        } else {
++                            sectionView = ComponentView<Empty>()
++                            self.kavenExtraQuestionSections[eq.id] = sectionView
++                        }
++
++                        var eqItems: [AnyComponentWithIdentity<Empty>] = []
++                        let eqId = eq.id
++                        eqItems.append(AnyComponentWithIdentity(id: "q", component: AnyComponent(ListComposePollOptionComponent(
++                            externalState: eq.questionInputState,
++                            context: component.context,
++                            theme: theme,
++                            strings: environment.strings,
++                            resetText: nil,
++                            assumeIsEditing: self.inputMediaNodeTargetTag === eq.questionFieldTag,
++                            characterLimit: component.initialData.maxPollTextLength,
++                            attachment: nil,
++                            emptyLineHandling: .allowed,
++                            returnKeyType: .default,
++                            backspaceKeyAction: nil,
++                            selection: nil,
++                            inputMode: self.currentInputMode,
++                            toggleInputMode: { [weak self] in
++                                guard let self else { return }
++                                self.currentInputMode = self.currentInputMode == .keyboard ? .emoji : .keyboard
++                                self.state?.updated(transition: .spring(duration: 0.4))
++                            },
++                            attachAction: nil,
++                            tag: eq.questionFieldTag
++                        ))))
++
++                        for opt in eq.options {
++                            let optId = opt.id
++                            eqItems.append(AnyComponentWithIdentity(id: "opt_\(optId)", component: AnyComponent(ListComposePollOptionComponent(
++                                externalState: opt.inputState,
++                                context: component.context,
++                                theme: theme,
++                                strings: environment.strings,
++                                resetText: nil,
++                                assumeIsEditing: self.inputMediaNodeTargetTag === opt.fieldTag,
++                                characterLimit: component.initialData.maxPollOptionLength,
++                                attachment: nil,
++                                emptyLineHandling: .notAllowed,
++                                returnKeyType: .next,
++                                backspaceKeyAction: eq.options.count > 2 ? { [weak self] in
++                                    guard let self, let target = self.kavenExtraQuestions.first(where: { $0.id == eqId }), target.options.count > 2 else {
++                                        return
++                                    }
++                                    target.options.removeAll(where: { $0.id == optId })
++                                    self.state?.updated(transition: .spring(duration: 0.35))
++                                } : nil,
++                                selection: nil,
++                                inputMode: self.currentInputMode,
++                                toggleInputMode: { [weak self] in
++                                    guard let self else { return }
++                                    self.currentInputMode = self.currentInputMode == .keyboard ? .emoji : .keyboard
++                                    self.state?.updated(transition: .spring(duration: 0.4))
++                                },
++                                attachAction: nil,
++                                tag: opt.fieldTag
++                            ))))
++                        }
++
++                        if eq.options.count < 12 {
++                            eqItems.append(AnyComponentWithIdentity(id: "addOpt", component: AnyComponent(ListActionItemComponent(
++                                theme: theme,
++                                style: .glass,
++                                title: AnyComponent(MultilineTextComponent(
++                                    text: .plain(NSAttributedString(
++                                        string: environment.strings.CreatePoll_AddOption,
++                                        font: Font.regular(presentationData.listsFontSize.baseDisplaySize),
++                                        textColor: theme.list.itemAccentColor
++                                    )),
++                                    maximumNumberOfLines: 1
++                                )),
++                                verticalAlignment: .middle,
++                                leftIcon: .custom(AnyComponentWithIdentity(id: 0, component: AnyComponent(
++                                    Image(image: self.cachedAddIcon, size: CGSize(width: 26.0, height: 26.0))
++                                )), false),
++                                accessory: .none,
++                                action: { [weak self] _ in
++                                    guard let self, let target = self.kavenExtraQuestions.first(where: { $0.id == eqId }), target.options.count < 12 else {
++                                        return
++                                    }
++                                    let newOpt = KavenExtraOptionState(id: target.nextOptionId)
++                                    target.nextOptionId += 1
++                                    target.options.append(newOpt)
++                                    self.state?.updated(transition: .spring(duration: 0.35))
++                                }
++                            ))))
++                        }
++
++                        let sectionSize = sectionView.update(
++                            transition: transition,
++                            component: AnyComponent(ListSectionComponent(
++                                theme: theme,
++                                style: .glass,
++                                header: AnyComponent(KavenExtraHeaderComponent(
++                                    title: KavenAbStrings.questionHeader(eqIdx + 2),
++                                    removeTitle: KavenAbStrings.removeQuestion,
++                                    theme: theme,
++                                    fontSize: presentationData.listsFontSize.itemListBaseHeaderFontSize,
++                                    onRemove: { [weak self] in
++                                        guard let self else { return }
++                                        self.deactivateInput()
++                                        self.kavenExtraQuestions.removeAll(where: { $0.id == eqId })
++                                        self.state?.updated(transition: .spring(duration: 0.35))
++                                    }
++                                )),
++                                footer: nil,
++                                items: eqItems
++                            )),
++                            environment: {},
++                            containerSize: CGSize(width: availableSize.width - sideInset - rightSideInset, height: 10000.0)
++                        )
++                        let sectionFrame = CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: sectionSize)
++                        if let view = sectionView.view as? ListSectionComponent.View {
++                            if view.superview == nil {
++                                self.scrollView.addSubview(view)
++                                sectionView.parentState = state
++                            }
++                            transition.setFrame(view: view, frame: sectionFrame)
++                            transition.setAlpha(view: view, alpha: 1.0)
++                            view.isUserInteractionEnabled = true
++                            if let qView = view.itemView(id: "q") as? ListComposePollOptionComponent.View {
++                                qView.updateCustomPlaceholder(value: KavenAbStrings.followUpPlaceholder, size: qView.bounds.size, transition: .immediate)
++                            }
++                            for (optIdx, opt) in eq.options.enumerated() {
++                                if let optView = view.itemView(id: "opt_\(opt.id)") as? ListComposePollOptionComponent.View {
++                                    optView.updateCustomPlaceholder(value: KavenAbStrings.extraOptionPlaceholder(optIdx + 1), size: optView.bounds.size, transition: .immediate)
++                                }
++                            }
++                        }
++                        contentHeight += sectionSize.height + 16.0
++                    }
++                }
++                for (id, sectionView) in self.kavenExtraQuestionSections where !validExtraIds.contains(id) {
++                    sectionView.view?.removeFromSuperview()
++                    self.kavenExtraQuestionSections.removeValue(forKey: id)
++                }
++
++                var addQuestionItems: [AnyComponentWithIdentity<Empty>] = []
++                if self.kavenExtraQuestions.count < 9 {
++                    addQuestionItems.append(AnyComponentWithIdentity(id: "addQuestion", component: AnyComponent(ListActionItemComponent(
++                        theme: theme,
++                        style: .glass,
++                        title: AnyComponent(MultilineTextComponent(
++                            text: .plain(NSAttributedString(
++                                string: KavenAbStrings.addQuestion,
++                                font: Font.regular(presentationData.listsFontSize.baseDisplaySize),
++                                textColor: theme.list.itemAccentColor
++                            )),
++                            maximumNumberOfLines: 1
++                        )),
++                        verticalAlignment: .middle,
++                        leftIcon: .custom(AnyComponentWithIdentity(id: 0, component: AnyComponent(
++                            Image(image: self.cachedAddIcon, size: CGSize(width: 28.0, height: 28.0))
++                        )), false),
++                        accessory: .none,
++                        action: { [weak self] _ in
++                            guard let self, self.kavenExtraQuestions.count < 9 else {
++                                return
++                            }
++                            let eq = KavenExtraQuestionState(id: self.nextKavenExtraQuestionId)
++                            self.nextKavenExtraQuestionId += 1
++                            self.kavenExtraQuestions.append(eq)
++                            self.state?.updated(transition: .spring(duration: 0.35))
++                        }
++                    ))))
++                }
++                addQuestionItems.append(AnyComponentWithIdentity(id: "previewVersions", component: AnyComponent(ListActionItemComponent(
++                    theme: theme,
++                    style: .glass,
++                    title: AnyComponent(MultilineTextComponent(
++                        text: .plain(NSAttributedString(
++                            string: KavenAbStrings.previewVersions,
++                            font: Font.regular(presentationData.listsFontSize.baseDisplaySize),
++                            textColor: theme.list.itemAccentColor
++                        )),
++                        maximumNumberOfLines: 1
++                    )),
++                    verticalAlignment: .middle,
++                    leftIcon: .custom(AnyComponentWithIdentity(id: 0, component: AnyComponent(
++                        Image(image: self.cachedViewIcon, size: CGSize(width: 28.0, height: 28.0))
++                    )), false),
++                    accessory: .arrow,
++                    action: { [weak self] _ in
++                        guard let self, let controller = self.environment?.controller() as? ComposePollScreen else {
++                            return
++                        }
++                        self.deactivateInput()
++                        controller.previewPressed(mode: self.kavenTestMode.rawValue)
++                    }
++                ))))
++                let addQuestionSize = self.kavenAddQuestionSection.update(
++                    transition: transition,
++                    component: AnyComponent(ListSectionComponent(
++                        theme: theme,
++                        style: .glass,
++                        header: nil,
++                        footer: nil,
++                        items: addQuestionItems
++                    )),
++                    environment: {},
++                    containerSize: CGSize(width: availableSize.width - sideInset - rightSideInset, height: 10000.0)
++                )
++                let addQuestionFrame = CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: addQuestionSize)
++                if let addQuestionView = self.kavenAddQuestionSection.view {
++                    if addQuestionView.superview == nil {
++                        self.scrollView.addSubview(addQuestionView)
++                        self.kavenAddQuestionSection.parentState = state
++                    }
++                    transition.setFrame(view: addQuestionView, frame: addQuestionFrame)
++                    transition.setAlpha(view: addQuestionView, alpha: self.kavenVersionsOn ? 1.0 : 0.0)
++                    addQuestionView.isUserInteractionEnabled = self.kavenVersionsOn
++                }
++                if self.kavenVersionsOn {
++                    contentHeight += addQuestionSize.height + sectionSpacing
++                }
++
++                // Kaven: the A/B Test switch sits first under Settings in a channel; toggling it ON opens
++                // [Wording | Picture | Video] at the top of the sheet and smoothly scrolls there.
++                let toggleKavenVersions: () -> Void = { [weak self] in
++                    guard let self else {
++                        return
++                    }
++                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
++                    self.kavenVersionsOn = !self.kavenVersionsOn
++                    let turnedOn = self.kavenVersionsOn
++                    if turnedOn {
++                        if Self.kavenIsPicture(self.pollDescriptionMedia?.media) {
++                            self.kavenTestMode = .picture
++                        } else if Self.kavenIsVideo(self.pollDescriptionMedia?.media) {
++                            self.kavenTestMode = .video
++                        } else {
++                            self.kavenTestMode = .wording
++                        }
++                        if !self.limitDuration {
++                            self.limitDuration = true
++                        }
++                        self.hideResults = true
++                    }
++                    self.state?.updated(transition: .spring(duration: 0.4))
++                    if turnedOn {
++                        DispatchQueue.main.async { [weak self] in
++                            guard let self else { return }
++                            self.scrollView.setContentOffset(.zero, animated: true)
++                        }
++                    }
++                }
++                let kavenVersionsToggleSectionSize = self.kavenVersionsToggleSection.update(
++                    transition: transition,
++                    component: AnyComponent(ListSectionComponent(
++                        theme: theme,
++                        style: .glass,
++                        header: AnyComponent(MultilineTextComponent(
++                            text: .plain(NSAttributedString(
++                                string: environment.strings.CreatePoll_SettingsTitle,
++                                font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
++                                textColor: theme.list.freeTextColor
++                            )),
++                            maximumNumberOfLines: 0
++                        )),
++                        footer: nil,
++                        items: [
++                            AnyComponentWithIdentity(id: "kavenVersions", component: AnyComponent(ListActionItemComponent(
++                                theme: theme,
++                                style: .glass,
++                                title: AnyComponent(VStack([
++                                    AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
++                                        text: .plain(NSAttributedString(
++                                            string: KavenAbStrings.versions,
++                                            font: Font.regular(presentationData.listsFontSize.baseDisplaySize),
++                                            textColor: theme.list.itemPrimaryTextColor
++                                        )),
++                                        maximumNumberOfLines: 2
++                                    ))),
++                                    AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
++                                        text: .plain(NSAttributedString(
++                                            string: KavenAbStrings.versionsInfo,
++                                            font: Font.regular(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0),
++                                            textColor: theme.list.itemSecondaryTextColor
++                                        )),
++                                        maximumNumberOfLines: 4,
++                                        lineSpacing: 0.1
++                                    )))
++                                ], alignment: .left, spacing: 4.0)),
++                                verticalAlignment: .middle,
++                                contentInsets: UIEdgeInsets(top: 10.0, left: 0.0, bottom: 10.0, right: 0.0),
++                                leftIcon: .custom(AnyComponentWithIdentity(id: 0, component: AnyComponent(
++                                    Image(image: self.cachedKavenVersionsIcon, size: CGSize(width: 30.0, height: 30.0))
++                                )), false),
++                                accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: self.kavenVersionsOn, action: { _ in
++                                    toggleKavenVersions()
++                                })),
++                                action: { _ in
++                                    toggleKavenVersions()
++                                }
++                            )))
++                        ]
++                    )),
++                    environment: {},
++                    containerSize: CGSize(width: availableSize.width - sideInset - rightSideInset, height: 10000.0)
++                )
++                let kavenVersionsToggleSectionFrame = CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: kavenVersionsToggleSectionSize)
++                if let kavenVersionsToggleSectionView = self.kavenVersionsToggleSection.view {
++                    if kavenVersionsToggleSectionView.superview == nil {
++                        self.scrollView.addSubview(kavenVersionsToggleSectionView)
++                        self.kavenVersionsToggleSection.parentState = state
++                    }
++                    transition.setFrame(view: kavenVersionsToggleSectionView, frame: kavenVersionsToggleSectionFrame)
++                }
++                contentHeight += kavenVersionsToggleSectionSize.height + 16.0
++            }
++
+             var pollSettingsSectionItems: [AnyComponentWithIdentity<Empty>] = []
+             if !isChannel {
+                 pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "anonymous", component: AnyComponent(ListActionItemComponent(
+@@ -2526,19 +3378,25 @@ final class ComposePollScreenComponent: Component {
+                 }
+             }
+                     
++            let pollSettingsHeader: AnyComponent<Empty>?
++            if isChannel {
++                pollSettingsHeader = nil
++            } else {
++                pollSettingsHeader = AnyComponent(MultilineTextComponent(
++                    text: .plain(NSAttributedString(
++                        string: environment.strings.CreatePoll_SettingsTitle,
++                        font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
++                        textColor: theme.list.freeTextColor
++                    )),
++                    maximumNumberOfLines: 0
++                ))
++            }
+             let pollSettingsSectionSize = self.pollSettingsSection.update(
+                 transition: transition,
+                 component: AnyComponent(ListSectionComponent(
+                     theme: theme,
+                     style: .glass,
+-                    header: AnyComponent(MultilineTextComponent(
+-                        text: .plain(NSAttributedString(
+-                            string: environment.strings.CreatePoll_SettingsTitle,
+-                            font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+-                            textColor: theme.list.freeTextColor
+-                        )),
+-                        maximumNumberOfLines: 0
+-                    )),
++                    header: pollSettingsHeader,
+                     footer: pollSettingsFooter,
+                     items: pollSettingsSectionItems
+                 )),
+@@ -2554,7 +3412,7 @@ final class ComposePollScreenComponent: Component {
+                 transition.setFrame(view: pollSettingsSectionView, frame: pollSettingsSectionFrame)
+             }
+             contentHeight += pollSettingsSectionSize.height
+-            
++
+             var quizAnswerAttachment: ListComposePollOptionComponent.Attachment
+             quizAnswerAttachment = .init(media: self.quizAnswerMedia?.media, progress: self.quizAnswerMedia?.progress, alwaysDisplayAttachButton: true)
+             
+@@ -3055,6 +3913,7 @@ public class ComposePollScreen: ViewControllerComponentContainer, AttachmentCont
+     }
+     
+     private let context: AccountContext
++    private let peer: EnginePeer
+     fileprivate let completion: (ComposedPoll) -> Void
+     private var isDismissed: Bool = false
+     
+@@ -3102,6 +3961,7 @@ public class ComposePollScreen: ViewControllerComponentContainer, AttachmentCont
+         completion: @escaping (ComposedPoll) -> Void
+     ) {
+         self.context = context
++        self.peer = peer
+         self.completion = completion
+         
+         self.overNavigationContainer = SparseContainerView()
+@@ -3177,6 +4037,33 @@ public class ComposePollScreen: ViewControllerComponentContainer, AttachmentCont
+         self.dismiss()
+     }
+     
++    fileprivate func previewPressed(mode rawMode: Int) {
++        guard let componentView = self.node.hostView.componentView as? ComposePollScreenComponent.View else {
++            return
++        }
++        let validatedInput = componentView.validatedInput()
++        guard case let .ready(poll) = validatedInput else {
++            self.sendPressed()
++            return
++        }
++        let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
++        let previewMode = KavenPollPreviewController.Mode(rawValue: rawMode) ?? .wording
++        let channelTitle = self.peer.compactDisplayTitle
++        let previewController = KavenPollPreviewController(
++            context: self.context,
++            presentationData: presentationData,
++            channelTitle: channelTitle,
++            mode: previewMode,
++            poll: poll,
++            onPost: { [weak self] in
++                guard let self else { return }
++                self.completion(poll)
++                self.dismiss()
++            }
++        )
++        self.present(previewController, in: .window(.root))
++    }
++
+     @objc fileprivate func sendPressed() {
+         guard let componentView = self.node.hostView.componentView as? ComposePollScreenComponent.View else {
+             return
+@@ -3211,6 +4098,27 @@ public class ComposePollScreen: ViewControllerComponentContainer, AttachmentCont
+         case .countriesNeeded:
+             title = nil
+             text = presentationData.strings.CreatePoll_QuizCountryNeeded
++        case .kavenVersionBNeeded:
++            title = nil
++            text = KavenAbStrings.versionBWordingNeeded
++        case .kavenPicturesNeeded:
++            title = nil
++            text = KavenAbStrings.picturesNeeded
++        case .kavenVideosNeeded:
++            title = nil
++            text = KavenAbStrings.videosNeeded
++        case .kavenWordingNoMedia:
++            title = nil
++            text = KavenAbStrings.wordingNoMedia
++        case let .kavenExtraQuestionNeeded(number):
++            title = nil
++            text = KavenAbStrings.extraQuestionNeeded(number)
++        case .kavenAnswerMediaNotAllowed:
++            title = nil
++            text = KavenAbStrings.versionsNoAnswerMedia
++        case .kavenTooManyAnswers:
++            title = nil
++            text = KavenAbStrings.versionsTooManyAnswers
+         }
+         
+         let controller = UndoOverlayController(
+@@ -3324,3 +4232,312 @@ private func hasFirstResponder(_ view: UIView) -> Bool {
+     }
+     return false
+ }
++
++/// Kaven: 40x40 rounded picture/video thumbnail (or attach icon when empty) for Picture/Video version rows.
++private final class KavenMediaThumbComponent: Component {
++    let context: AccountContext
++    let theme: PresentationTheme
++    let media: AnyMediaReference?
++    let progress: CGFloat?
++
++    init(
++        context: AccountContext,
++        theme: PresentationTheme,
++        media: AnyMediaReference?,
++        progress: CGFloat?
++    ) {
++        self.context = context
++        self.theme = theme
++        self.media = media
++        self.progress = progress
++    }
++
++    static func ==(lhs: KavenMediaThumbComponent, rhs: KavenMediaThumbComponent) -> Bool {
++        if lhs.context !== rhs.context {
++            return false
++        }
++        if lhs.theme !== rhs.theme {
++            return false
++        }
++        if lhs.media != rhs.media {
++            return false
++        }
++        if lhs.progress != rhs.progress {
++            return false
++        }
++        return true
++    }
++
++    final class View: UIView {
++        private var attachIconView: UIImageView?
++        private var imageNode: TransformImageNode?
++        private var videoIconView: UIImageView?
++        private var statusNode: RadialStatusNode?
++        private var appliedMedia: AnyMediaReference?
++        private var appliedTheme: PresentationTheme?
++
++        override init(frame: CGRect) {
++            super.init(frame: frame)
++            self.isUserInteractionEnabled = false
++        }
++
++        required init?(coder: NSCoder) {
++            fatalError("init(coder:) has not been implemented")
++        }
++
++        func update(component: KavenMediaThumbComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
++            let size = CGSize(width: 40.0, height: 40.0)
++            let frame = CGRect(origin: .zero, size: size)
++
++            if let media = component.media {
++                if let attachIconView = self.attachIconView {
++                    attachIconView.removeFromSuperview()
++                    self.attachIconView = nil
++                }
++
++                let imageNode: TransformImageNode
++                if let current = self.imageNode {
++                    imageNode = current
++                } else {
++                    imageNode = TransformImageNode()
++                    imageNode.isUserInteractionEnabled = false
++                    self.imageNode = imageNode
++                    self.addSubview(imageNode.view)
++                }
++                imageNode.frame = frame
++
++                let updateMedia = self.appliedMedia != media || self.appliedTheme !== component.theme
++                if updateMedia {
++                    self.appliedMedia = media
++                    self.appliedTheme = component.theme
++                }
++
++                var imageSize = size
++                var isVideo = false
++                if let image = media.media as? TelegramMediaImage, let largest = largestImageRepresentation(image.representations), let photoReference = media.concrete(TelegramMediaImage.self) {
++                    imageSize = largest.dimensions.cgSize.aspectFilled(size)
++                    if updateMedia {
++                        imageNode.setSignal(chatMessagePhoto(postbox: component.context.account.postbox, userLocation: .other, photoReference: photoReference))
++                    }
++                } else if let file = media.media as? TelegramMediaFile, let fileReference = media.concrete(TelegramMediaFile.self) {
++                    if let dimensions = file.dimensions {
++                        imageSize = dimensions.cgSize.aspectFilled(size)
++                    }
++                    if file.isVideo {
++                        isVideo = true
++                        if updateMedia {
++                            imageNode.setSignal(chatMessageVideo(postbox: component.context.account.postbox, userLocation: .other, videoReference: fileReference))
++                        }
++                    }
++                }
++
++                let emptyColor = component.theme.list.mediaPlaceholderColor
++                let makeLayout = imageNode.asyncLayout()
++                Queue.concurrentDefaultQueue().async {
++                    let apply = makeLayout(TransformImageArguments(corners: ImageCorners(radius: 10.0), imageSize: imageSize, boundingSize: size, intrinsicInsets: UIEdgeInsets(), emptyColor: emptyColor))
++                    Queue.mainQueue().async {
++                        apply()
++                    }
++                }
++
++                if let progress = component.progress {
++                    let statusNode: RadialStatusNode
++                    if let current = self.statusNode {
++                        statusNode = current
++                    } else {
++                        statusNode = RadialStatusNode(backgroundNodeColor: UIColor(rgb: 0x000000, alpha: 0.5))
++                        self.statusNode = statusNode
++                        self.addSubview(statusNode.view)
++                    }
++                    statusNode.frame = frame.insetBy(dx: 4.0, dy: 4.0)
++                    statusNode.transitionToState(.progress(color: .white, lineWidth: 2.0 - UIScreenPixel, value: max(0.027, min(1.0, progress)), cancelEnabled: false, animateRotation: true))
++                    isVideo = false
++                } else if let statusNode = self.statusNode {
++                    statusNode.view.removeFromSuperview()
++                    self.statusNode = nil
++                }
++
++                if isVideo {
++                    let videoIconView: UIImageView
++                    if let current = self.videoIconView {
++                        videoIconView = current
++                    } else {
++                        videoIconView = UIImageView(image: UIImage(bundleImageName: "Media Gallery/PlayButton")?.withRenderingMode(.alwaysTemplate))
++                        videoIconView.tintColor = .white
++                        self.videoIconView = videoIconView
++                        self.addSubview(videoIconView)
++                    }
++                    videoIconView.frame = CGRect(x: floor((size.width - 24.0) * 0.5), y: floor((size.height - 24.0) * 0.5), width: 24.0, height: 24.0)
++                } else if let videoIconView = self.videoIconView {
++                    videoIconView.removeFromSuperview()
++                    self.videoIconView = nil
++                }
++            } else {
++                self.appliedMedia = nil
++                if let imageNode = self.imageNode {
++                    imageNode.view.removeFromSuperview()
++                    self.imageNode = nil
++                }
++                if let videoIconView = self.videoIconView {
++                    videoIconView.removeFromSuperview()
++                    self.videoIconView = nil
++                }
++                if let statusNode = self.statusNode {
++                    statusNode.view.removeFromSuperview()
++                    self.statusNode = nil
++                }
++
++                let attachIconView: UIImageView
++                if let current = self.attachIconView {
++                    attachIconView = current
++                } else {
++                    attachIconView = UIImageView(image: UIImage(bundleImageName: "Item List/AttachIcon")?.withRenderingMode(.alwaysTemplate))
++                    attachIconView.contentMode = .center
++                    self.attachIconView = attachIconView
++                    self.addSubview(attachIconView)
++                }
++                attachIconView.tintColor = component.theme.chat.inputPanel.inputControlColor.blitOver(component.theme.list.itemBlocksBackgroundColor, alpha: 1.0)
++                attachIconView.frame = frame
++            }
++
++            return size
++        }
++    }
++
++    func makeView() -> View {
++        return View(frame: CGRect())
++    }
++
++    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
++        return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
++    }
++}
++
++/// Kaven A/B polls: header row for an extra follow-up question ("QUESTION 2" + red "Remove" button).
++private final class KavenExtraHeaderComponent: Component {
++    let title: String
++    let removeTitle: String
++    let theme: PresentationTheme
++    let fontSize: CGFloat
++    let onRemove: () -> Void
++
++    init(
++        title: String,
++        removeTitle: String,
++        theme: PresentationTheme,
++        fontSize: CGFloat,
++        onRemove: @escaping () -> Void
++    ) {
++        self.title = title
++        self.removeTitle = removeTitle
++        self.theme = theme
++        self.fontSize = fontSize
++        self.onRemove = onRemove
++    }
++
++    static func == (lhs: KavenExtraHeaderComponent, rhs: KavenExtraHeaderComponent) -> Bool {
++        return lhs.title == rhs.title && lhs.removeTitle == rhs.removeTitle && lhs.theme === rhs.theme && lhs.fontSize == rhs.fontSize
++    }
++
++    final class View: UIView {
++        private let titleLabel = UILabel()
++        private let removeButton = UIButton(type: .system)
++        private var onRemove: (() -> Void)?
++
++        override init(frame: CGRect) {
++            super.init(frame: frame)
++            self.addSubview(self.titleLabel)
++            self.removeButton.addTarget(self, action: #selector(self.removePressed), for: .touchUpInside)
++            self.addSubview(self.removeButton)
++        }
++
++        required init?(coder: NSCoder) {
++            fatalError("init(coder:) has not been implemented")
++        }
++
++        @objc private func removePressed() {
++            self.onRemove?()
++        }
++
++        func update(component: KavenExtraHeaderComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
++            self.onRemove = component.onRemove
++            self.titleLabel.text = component.title
++            self.titleLabel.font = Font.regular(component.fontSize)
++            self.titleLabel.textColor = component.theme.list.freeTextColor
++            self.removeButton.setTitle(component.removeTitle, for: .normal)
++            self.removeButton.titleLabel?.font = Font.regular(component.fontSize)
++            self.removeButton.setTitleColor(component.theme.list.itemDestructiveColor, for: .normal)
++
++            let titleSize = self.titleLabel.sizeThatFits(availableSize)
++            let removeSize = self.removeButton.sizeThatFits(availableSize)
++            let height = max(titleSize.height, removeSize.height, 20.0)
++            let isRTL = UIView.userInterfaceLayoutDirection(for: self.semanticContentAttribute) == .rightToLeft
++            if isRTL {
++                self.titleLabel.frame = CGRect(x: availableSize.width - titleSize.width, y: floor((height - titleSize.height) * 0.5), width: titleSize.width, height: titleSize.height)
++                self.removeButton.frame = CGRect(x: 0.0, y: floor((height - removeSize.height) * 0.5), width: removeSize.width, height: removeSize.height)
++            } else {
++                self.titleLabel.frame = CGRect(x: 0.0, y: floor((height - titleSize.height) * 0.5), width: titleSize.width, height: titleSize.height)
++                self.removeButton.frame = CGRect(x: availableSize.width - removeSize.width, y: floor((height - removeSize.height) * 0.5), width: removeSize.width, height: removeSize.height)
++            }
++            return CGSize(width: availableSize.width, height: height)
++        }
++    }
++
++    func makeView() -> View {
++        return View(frame: CGRect())
++    }
++
++    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
++        return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
++    }
++}
++
++/// Kaven A/B polls: crisp rounded-square colored version badge (A = blue, B = green, N = slate).
++private final class KavenVersionBadgeComponent: Component {
++    let letter: String
++    let color: UIColor
++
++    init(letter: String, color: UIColor) {
++        self.letter = letter
++        self.color = color
++    }
++
++    static func == (lhs: KavenVersionBadgeComponent, rhs: KavenVersionBadgeComponent) -> Bool {
++        return lhs.letter == rhs.letter && lhs.color.isEqual(rhs.color)
++    }
++
++    final class View: UIView {
++        private let label = UILabel()
++
++        override init(frame: CGRect) {
++            super.init(frame: frame)
++            self.isUserInteractionEnabled = false
++            self.layer.cornerRadius = 8.0
++            self.clipsToBounds = true
++            self.label.font = Font.bold(14.0)
++            self.label.textColor = .white
++            self.label.textAlignment = .center
++            self.addSubview(self.label)
++        }
++
++        required init?(coder: NSCoder) {
++            fatalError("init(coder:) has not been implemented")
++        }
++
++        func update(component: KavenVersionBadgeComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
++            let size = CGSize(width: 28.0, height: 28.0)
++            self.backgroundColor = component.color
++            self.label.text = component.letter
++            self.label.frame = CGRect(origin: .zero, size: size)
++            return size
++        }
++    }
++
++    func makeView() -> View {
++        return View(frame: CGRect())
++    }
++
++    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
++        return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
++    }
++}
+diff --git a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
+index 06090639..18235e4c 100644
+--- a/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
++++ b/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift
+@@ -129,6 +129,7 @@ import ComponentFlow
+ import ComponentDisplayAdapters
+ import UIKitRuntimeUtils
+ import ChatHistoryListViewBackend
++import KavenAbPolls
+ 
+ extension ChatControllerImpl {
+     func reloadChatLocation(chatLocation: ChatLocation, chatLocationContextHolder: Atomic<ChatLocationContextHolder?>, historyNode: ChatHistoryListNodeImpl, apply: @escaping ((ContainedViewLayoutTransition?) -> Void) -> Void) {
+@@ -678,6 +679,17 @@ extension ChatControllerImpl {
+     }
+     
+     func loadDisplayNodeImpl() {
++        // Kaven: a poll in this chat unlocks once its version's video was played to the end, or reveals the next question after a vote (see KAVEN.md).
++        self.kavenAbPollsObserver = NotificationCenter.default.addObserver(forName: KavenAbPolls.didChangeNotification, object: nil, queue: .main, using: { [weak self] notification in
++            guard let self, let messageId = notification.userInfo?["messageId"] as? EngineMessage.Id else {
++                return
++            }
++            self.chatDisplayNode.historyNode.requestMessageUpdate(messageId)
++            if (notification.userInfo?["reveal"] as? Bool) == true {
++                self.chatDisplayNode.historyNode.bumpKavenRevision()
++            }
++        })
++        
+         self.navigationBar?.backPressed = { [weak self] in
+             guard let self else {
+                 return
+@@ -1952,7 +1964,8 @@ extension ChatControllerImpl {
+                         let _ = self.context.engine.messages.deleteMessagesInteractively(messageIds: Array(messageIds), type: actions.options == .deleteLocally ? .forLocalPeer : .forEveryone).startStandalone()
+                         completion(.dismissWithoutContent)
+                     } else if (messages.first?.flags.isSending ?? false) {
+-                        let _ = self.context.engine.messages.deleteMessagesInteractively(messageIds: Array(messageIds), type: .forEveryone, deleteAllInGroup: true).startStandalone()
++                        // Kaven: deleting one version of a poll deletes every version (KAVEN.md).
++                        KavenAbPolls.deleteMessages(engine: self.context.engine, messageIds: Array(messageIds), type: .forEveryone, deleteAllInGroup: true)
+                         completion(.dismissWithoutContent)
+                     } else {
+                         if actions.options.intersection([.deleteLocally, .deleteGlobally]).isEmpty {
+@@ -3628,6 +3641,11 @@ extension ChatControllerImpl {
+                 return
+             }
+             
++            // Kaven: a retracted vote on a poll with versions is logged too (see KAVEN.md).
++            if let message = strongSelf.chatDisplayNode.historyNode.messageInCurrentHistoryView(id)?._asMessage() {
++                KavenAbPolls.logVote(message, opaqueIdentifiers: [], accountPeerId: strongSelf.context.account.peerId)
++            }
++            
+             var signal = strongSelf.context.engine.messages.requestMessageSelectPollOption(messageId: id, opaqueIdentifiers: [])
+             let disposables: DisposableDict<EngineMessage.Id>
+             if let current = strongSelf.selectMessagePollOptionDisposables {
+diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
+index f32b3c16..9e3e1bc7 100644
+--- a/submodules/TelegramUI/Sources/ChatController.swift
++++ b/submodules/TelegramUI/Sources/ChatController.swift
+@@ -151,6 +151,7 @@ import ChatAgeRestrictionAlertController
+ import TextProcessingScreen
+ import ChatMediaEditorScreen
+ import OpenUserGeneratedUrl
++import KavenAbPolls
+ 
+ public final class ChatControllerOverlayPresentationData {
+     public let expandData: (ASDisplayNode?, () -> Void)
+@@ -377,6 +378,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+     var botCallbackAlertMessageDisposable: Disposable?
+     
+     var selectMessagePollOptionDisposables: DisposableDict<MessageId>?
++    /// Kaven: refreshes a poll in this chat once its version's video was played to the end (see KAVEN.md).
++    var kavenAbPollsObserver: NSObjectProtocol?
+     var selectPollOptionFeedback: HapticFeedback?
+     
+     var updateMessageTodoDisposables: DisposableDict<MessageId>?
+@@ -3998,7 +4001,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.actionSheet.destructiveActionTextColor)
+                     }, action: { [weak self] _, f in
+                         if let strongSelf = self {
+-                            let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: [id], type: .forLocalPeer).startStandalone()
++                            // Kaven: a failed version takes the poll's other versions with it (KAVEN.md).
++                            KavenAbPolls.deleteMessages(engine: strongSelf.context.engine, messageIds: [id], type: .forLocalPeer)
+                         }
+                         f(.dismissWithoutContent)
+                     })))
+@@ -4130,7 +4134,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.actionSheet.destructiveActionTextColor)
+                     }, action: { [weak self] controller, f in
+                         if let strongSelf = self {
+-                            let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: [id], type: .forLocalPeer).startStandalone()
++                            // Kaven: a failed version takes the poll's other versions with it (KAVEN.md).
++                            KavenAbPolls.deleteMessages(engine: strongSelf.context.engine, messageIds: [id], type: .forLocalPeer)
+                         }
+                         f(.dismissWithoutContent)
+                     })))
+@@ -4185,6 +4190,17 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+             }
+             
+             if let message = strongSelf.chatDisplayNode.historyNode.messageInCurrentHistoryView(id)?._asMessage(), controllerInteraction.pollActionState.pollMessageIdsInProgress[id] == nil {
++                // Kaven: in a poll with versions, a vote waits until the reader has tapped the version's picture,
++                // and every vote is logged (see KAVEN.md).
++                let kavenLock: KavenAbPolls.LockReason = opaqueIdentifiers.isEmpty ? .none : KavenAbPolls.lockReason(message, accountPeerId: strongSelf.context.account.peerId)
++                if kavenLock != .none {
++                    let kavenText = kavenLock == .video ? KavenAbStrings.watchFirst : KavenAbStrings.revealFirst
++                    strongSelf.present(UndoOverlayController(presentationData: strongSelf.presentationData, content: .info(title: nil, text: kavenText, timeout: nil, customUndoText: nil), action: { _ in return false }), in: .current)
++                    HapticFeedback().error()
++                    return
++                }
++                KavenAbPolls.logVote(message, opaqueIdentifiers: opaqueIdentifiers, accountPeerId: strongSelf.context.account.peerId)
++
+                 controllerInteraction.pollActionState.pollMessageIdsInProgress[id] = opaqueIdentifiers
+                 strongSelf.chatDisplayNode.historyNode.requestMessageUpdate(id)
+                 let disposables: DisposableDict<MessageId>
+@@ -4364,7 +4380,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+                     }
+                     for media in message.media {
+                         if let poll = media as? TelegramMediaPoll, poll.pollId == pollId {
+-                            strongSelf.push(pollResultsController(context: strongSelf.context, messageId: messageId, message: message, poll: poll))
++                            if KavenAbPolls.tag(of: poll) != nil {
++                                strongSelf.push(KavenResultsController(context: strongSelf.context, message: message, poll: poll))
++                            } else {
++                                strongSelf.push(pollResultsController(context: strongSelf.context, messageId: messageId, message: message, poll: poll))
++                            }
+                             break
+                         }
+                     }
+@@ -7199,6 +7219,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+         let _ = ChatControllerCount.modify { value in
+             return value - 1
+         }
++        if let kavenAbPollsObserver = self.kavenAbPollsObserver {
++            NotificationCenter.default.removeObserver(kavenAbPollsObserver)
++        }
+ 
+         self.richTextCheckboxCompletionObserver?.dispose()
+         for (_, timer) in self.richTextCheckboxDebounceTimers {
+diff --git a/submodules/TelegramUI/Sources/ChatControllerAdminBanUsers.swift b/submodules/TelegramUI/Sources/ChatControllerAdminBanUsers.swift
+index c28e8e2d..b0425321 100644
+--- a/submodules/TelegramUI/Sources/ChatControllerAdminBanUsers.swift
++++ b/submodules/TelegramUI/Sources/ChatControllerAdminBanUsers.swift
+@@ -14,6 +14,7 @@ import TelegramStringFormatting
+ import StorageUsageScreen
+ import SettingsUI
+ import OverlayStatusController
++import KavenAbPolls
+ 
+ fileprivate struct InitialBannedRights {
+     var value: TelegramChatBannedRights?
+@@ -429,7 +430,8 @@ extension ChatControllerImpl {
+         }
+         
+         if deleteImmediately {
+-            let _ = self.context.engine.messages.deleteMessagesInteractively(messageIds: Array(messageIds), type: type).startStandalone()
++            // Kaven: deleting one version of a poll deletes every version (KAVEN.md).
++            KavenAbPolls.deleteMessages(engine: self.context.engine, messageIds: Array(messageIds), type: type)
+             return
+         }
+         
+@@ -441,7 +443,7 @@ extension ChatControllerImpl {
+                 return false
+             }
+             if value == .commit {
+-                let _ = self.context.engine.messages.deleteMessagesInteractively(messageIds: Array(messageIds), type: type).startStandalone()
++                KavenAbPolls.deleteMessages(engine: self.context.engine, messageIds: Array(messageIds), type: type)
+                 return true
+             } else if value == .undo {
+                 self.chatDisplayNode.historyNode.ignoreMessageIds = Set()
+diff --git a/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift b/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift
+index 639f1196..f813e353 100644
+--- a/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift
++++ b/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift
+@@ -46,6 +46,7 @@ import WalletSendScreen
+ import ChatMediaEditorScreen
+ import ChatMediaSend
+ import BrowserUI
++import KavenAbPolls
+ 
+ extension ChatControllerImpl {
+     enum AttachMenuSubject {
+@@ -2457,45 +2458,66 @@ extension ChatControllerImpl {
+                         }
+                     }, nil)
+ 
+-                    var attributes: [EngineMessage.Attribute] = []
+-                    if !poll.description.entities.isEmpty {
+-                        attributes.append(TextEntitiesMessageAttribute(entities: poll.description.entities))
+-                    }
++                    func makeMessage(_ poll: ComposedPoll) -> EnqueueMessage {
++                        var attributes: [EngineMessage.Attribute] = []
++                        if !poll.description.entities.isEmpty {
++                            attributes.append(TextEntitiesMessageAttribute(entities: poll.description.entities))
++                        }
+ 
+-                    let message: EnqueueMessage = .message(
+-                        text: poll.description.string,
+-                        attributes: attributes,
+-                        inlineStickers: [:],
+-                        mediaReference: .standalone(media: TelegramMediaPoll(
+-                            pollId: EngineMedia.Id(namespace: Namespaces.Media.LocalPoll, id: Int64.random(in: Int64.min...Int64.max)),
+-                            publicity: poll.publicity,
+-                            kind: poll.kind,
+-                            text: poll.text.string,
+-                            textEntities: poll.text.entities,
+-                            options: poll.options,
+-                            correctAnswers: poll.correctAnswers,
+-                            results: poll.results,
+-                            isClosed: false,
+-                            deadlineTimeout: poll.deadlineTimeout,
+-                            deadlineDate: poll.deadlineDate,
+-                            pollHash: 0,
+-                            openAnswers: poll.openAnswers,
+-                            revotingDisabled: poll.revotingDisabled,
+-                            shuffleAnswers: poll.shuffleAnswers,
+-                            hideResultsUntilClose: poll.hideResultsUntilClose,
+-                            isCreator: true,
+-                            attachedMedia: poll.media?.media,
+-                            restrictToSubscribers: poll.restrictToSubscribers,
+-                            countries: poll.limitToCountries
+-                        )),
+-                        threadId: self.chatLocation.threadId,
+-                        replyToMessageId: nil,
+-                        replyToStoryId: nil,
+-                        localGroupingKey: nil,
+-                        correlationId: nil,
+-                        bubbleUpEmojiOrStickersets: []
+-                    )
+-                    self.sendMessages([message.withUpdatedReplyToMessageId(replyMessageSubject)])
++                        let message: EnqueueMessage = .message(
++                            text: poll.description.string,
++                            attributes: attributes,
++                            inlineStickers: [:],
++                            mediaReference: .standalone(media: TelegramMediaPoll(
++                                pollId: EngineMedia.Id(namespace: Namespaces.Media.LocalPoll, id: Int64.random(in: Int64.min...Int64.max)),
++                                publicity: poll.publicity,
++                                kind: poll.kind,
++                                text: poll.text.string,
++                                textEntities: poll.text.entities,
++                                options: poll.options,
++                                correctAnswers: poll.correctAnswers,
++                                results: poll.results,
++                                isClosed: false,
++                                deadlineTimeout: poll.deadlineTimeout,
++                                deadlineDate: poll.deadlineDate,
++                                pollHash: 0,
++                                openAnswers: poll.openAnswers,
++                                revotingDisabled: poll.revotingDisabled,
++                                shuffleAnswers: poll.shuffleAnswers,
++                                hideResultsUntilClose: poll.hideResultsUntilClose,
++                                isCreator: true,
++                                attachedMedia: poll.media?.media,
++                                restrictToSubscribers: poll.restrictToSubscribers,
++                                countries: poll.limitToCountries
++                            )),
++                            threadId: self.chatLocation.threadId,
++                            replyToMessageId: nil,
++                            replyToStoryId: nil,
++                            localGroupingKey: nil,
++                            correlationId: nil,
++                            bubbleUpEmojiOrStickersets: []
++                        )
++                        return message.withUpdatedReplyToMessageId(replyMessageSubject)
++                    }
++                    // Kaven: a poll with versions posts each version as its own poll, version A first (see KAVEN.md).
++                    let polls = [poll] + poll.kavenVersions
++                    self.sendMessages(polls.map(makeMessage))
++
++                    if polls.count > 1, let tag = poll.options.lazy.compactMap({ KavenAbTag.decode($0.opaqueIdentifier) }).first {
++                        let seenVersion = tag.version(forUserId: KavenAbPolls.userId(self.context.account.peerId))
++                        let postedText: String
++                        if poll.kavenQuestionCount > 1 {
++                            postedText = KavenAbStrings.postedMulti(questionCount: poll.kavenQuestionCount, versionCount: poll.kavenVersionCount, seenVersion: seenVersion)
++                        } else {
++                            postedText = KavenAbStrings.posted(versionCount: poll.kavenVersionCount, seenVersion: seenVersion)
++                        }
++                        self.present(UndoOverlayController(
++                            presentationData: self.presentationData,
++                            content: .info(title: nil, text: postedText, timeout: nil, customUndoText: nil),
++                            elevatedLayout: false,
++                            action: { _ in return false }
++                        ), in: .window(.root))
++                    }
+                 })
+             }
+         )
+diff --git a/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift b/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
+index 44fec064..a8e5e8b5 100644
+--- a/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
++++ b/submodules/TelegramUI/Sources/ChatHistoryEntriesForView.swift
+@@ -12,6 +12,7 @@ import TextFormat
+ import Markdown
+ import Display
+ import TelegramStringFormatting
++import KavenAbPolls
+ 
+ struct ChatHistoryEntriesForViewState {
+     private var messageStableIdToLocalId: [UInt32: Int64] = [:]
+@@ -168,6 +169,9 @@ func chatHistoryEntriesForView(
+         }
+     }
+     
++    // Kaven: scan the loaded history first so multi-question counts and already-voted/closed questions are known before hiding.
++    KavenAbPolls.observeHistory(view.entries.map { $0.message }, accountPeerId: context.account.peerId)
++
+     var count = 0
+     loop: for entry in view.entries {
+         var message = entry.message.withAppliedEphemeralReplacementMessage()
+@@ -181,7 +185,12 @@ func chatHistoryEntriesForView(
+         if pendingRemovedMessages.contains(message.id) {
+             continue
+         }
+-        
++
++        // Kaven: of a poll with versions, each reader sees only their own version (see KAVEN.md).
++        if KavenAbPolls.isHiddenVersion(message, accountPeerId: context.account.peerId) {
++            continue
++        }
++
+         if case let .replyThread(replyThreadMessage) = location, replyThreadMessage.isForumPost {
+             if isUndisplayedForumTopicRoot(message, location: location, additionalData: view.additionalData) {
+                 continue loop
+diff --git a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
+index 093c9f33..fe91a6c7 100644
+--- a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
++++ b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
+@@ -676,6 +676,13 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
+             }
+         }
+     }
++
++    private let kavenRevisionPromise = ValuePromise<Int>(0)
++    private var kavenRevision: Int = 0
++    func bumpKavenRevision() {
++        self.kavenRevision += 1
++        self.kavenRevisionPromise.set(self.kavenRevision)
++    }
+     
+     private let justSentTextMessagePromise = ValuePromise<Bool>(false)
+     var justSentTextMessage: Bool = false {
+@@ -1868,7 +1875,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
+         let promises = combineLatest(
+             self.historyAppearsClearedPromise.get(),
+             self.pendingUnpinnedAllMessagesPromise.get(),
+-            self.pendingRemovedMessagesPromise.get(),
++            combineLatest(self.pendingRemovedMessagesPromise.get(), self.kavenRevisionPromise.get()) |> map { $0.0 },
+             self.currentlyPlayingMessageIdPromise.get(),
+             self.scrollToMessageIdPromise.get(),
+             self.chatHasBotsPromise.get(),
+diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
+index e9c504df..cbec5840 100644
+--- a/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
++++ b/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift
+@@ -41,6 +41,7 @@ import AdsInfoScreen
+ import AdsReportScreen
+ import WalletContext
+ import WalletSendScreen
++import KavenAbPolls
+  
+ private struct MessageContextMenuData {
+     let starStatus: Bool?
+@@ -2015,6 +2016,18 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
+             clearCacheAsDelete = true
+         }
+         
++        if let firstMessage = messages.first, KavenAbPolls.canCompareResults(firstMessage) {
++            actions.append(.action(ContextMenuActionItem(text: KavenAbStrings.compareVersions, icon: { theme in
++                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Statistics"), color: theme.actionSheet.primaryTextColor)
++            }, action: { c, _ in
++                c?.dismiss(completion: {
++                    if let poll = KavenAbPolls.poll(of: firstMessage), let pollId = poll.id {
++                        controllerInteraction.requestOpenMessagePollResults(firstMessage.id, pollId)
++                    }
++                })
++            })))
++        }
++
+         if !hasViewStats, messages[0].forwardInfo == nil {
+             for media in message.media {
+                 if let poll = media as? TelegramMediaPoll, message.id.namespace == Namespaces.Message.Cloud, poll.pollId.namespace == Namespaces.Media.CloudPoll, poll.results.canViewStats {
+diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodules/TelegramUI/Sources/SharedAccountContext.swift
+index be2822e7..47dc18b1 100644
+--- a/submodules/TelegramUI/Sources/SharedAccountContext.swift
++++ b/submodules/TelegramUI/Sources/SharedAccountContext.swift
+@@ -43,6 +43,7 @@ import ChatMediaEditorScreen
+ import Photos
+ import TextFormat
+ import ChatTextLinkEditUI
++import KavenAbPolls
+ import AttachmentTextInputPanelNode
+ import ChatEntityKeyboardInputNode
+ import HashtagSearchUI
+@@ -381,6 +382,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+         }
+         
+         self._currentPresentationData = Atomic(value: initialPresentationDataAndSettings.presentationData)
++        KavenAbStrings.setLanguageCode(initialPresentationDataAndSettings.presentationData.strings.baseLanguageCode)
+         self.currentAutomaticMediaDownloadSettings = initialPresentationDataAndSettings.automaticMediaDownloadSettings
+         self.currentAutodownloadSettings = Atomic(value: initialPresentationDataAndSettings.autodownloadSettings)
+         self.currentMediaInputSettings = Atomic(value: initialPresentationDataAndSettings.mediaInputSettings)
+@@ -484,6 +486,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+                 OverlayStatusControllerAccessibilityStrings.loading = next.strings.Channel_NotificationLoading
+                 OverlayStatusControllerAccessibilityStrings.done = next.strings.Common_Done
+                 if stringsUpdated {
++                    KavenAbStrings.setLanguageCode(next.strings.baseLanguageCode)
+                     updateLegacyLocalization(strings: next.strings)
+                 }
+                 if themeUpdated {

@@ -1,0 +1,2378 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java b/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java
+index 3a5413c..76e82ed 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java
+@@ -687,6 +687,17 @@ public class LocaleController {
+         languages.add(localeInfo);
+         languagesDict.put(localeInfo.shortName, localeInfo);
+ 
++        // Kaven: include Hebrew (RTL) as a built-in language so Hebrew works even on Telegram's test servers.
++        localeInfo = new LocaleInfo();
++        localeInfo.name = "עברית";
++        localeInfo.nameEnglish = "Hebrew";
++        localeInfo.shortName = localeInfo.pluralLangCode = "he";
++        localeInfo.pathToFile = null;
++        localeInfo.builtIn = true;
++        localeInfo.isRtl = true;
++        languages.add(localeInfo);
++        languagesDict.put(localeInfo.shortName, localeInfo);
++
+         loadOtherLanguages();
+         if (remoteLanguages.isEmpty()) {
+             AndroidUtilities.runOnUIThread(() -> loadRemoteLanguages(UserConfig.selectedAccount));
+@@ -4784,6 +4795,13 @@ public class LocaleController {
+         final Context context = ApplicationLoader.applicationContext;
+         String value;
+ 
++        // Kaven: serve bundled Hebrew strings for KavenPoll* keys when the user picks Hebrew in-app.
++        if (stringRes != 0 && org.telegram.messenger.kaven.KavenAbHebrew.isHebrew(currentLocale, currentLocaleInfo != null ? currentLocaleInfo.shortName : null)) {
++            String kavenHe = org.telegram.messenger.kaven.KavenAbHebrew.get(stringRes);
++            if (kavenHe != null) {
++                return kavenHe;
++            }
++        }
+         if (BuildVars.USE_CLOUD_STRINGS) {
+             value = localizationExternal.getByResNameOrResId(context, key, stringRes);
+             if (value != null) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+index ec76835..f3013e9 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+@@ -56,6 +56,7 @@ import org.telegram.SQLite.SQLiteDatabase;
+ import org.telegram.SQLite.SQLiteException;
+ import org.telegram.SQLite.SQLitePreparedStatement;
+ import org.telegram.messenger.browser.Browser;
++import org.telegram.messenger.kaven.KavenAbPolls;
+ import org.telegram.messenger.support.LongSparseIntArray;
+ import org.telegram.messenger.support.LongSparseLongArray;
+ import org.telegram.messenger.utils.EphemeralMessagesHelper;
+@@ -9352,6 +9353,10 @@ public class MessagesController extends BaseController implements NotificationCe
+         if ((messages == null || messages.isEmpty()) && taskId == 0) {
+             return;
+         }
++        if (taskId == 0 && !cacheOnly && !scheduled && !quickReplies && !welcomeMessages && encryptedChat == null) {
++            // Kaven: deleting one version of a poll deletes every version (KAVEN.md).
++            KavenAbPolls.deleteOtherVersions(currentAccount, dialogId, messages, forAll, topicId);
++        }
+         ArrayList<Integer> toSend = null;
+         long channelId;
+         if (taskId == 0) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
+index 4f18f46..27f9644 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
+@@ -385,6 +385,7 @@ public class NotificationCenter {
+     public static final int webBrowserSettingsUpdate = totalEvents++;
+     public static final int communityPendingRequestsUpdate = totalEvents++;
+     public static final int communitySwitchedCollapsed = totalEvents++;
++    public static final int kavenAbPollsDidChange = totalEvents++;
+ 
+     public static boolean alreadyLogged;
+ 
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java b/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
+index 55452d3..17e7b7f 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
+@@ -53,6 +53,7 @@ import androidx.core.view.inputmethod.InputContentInfoCompat;
+ 
+ import org.json.JSONObject;
+ import org.telegram.messenger.audioinfo.AudioInfo;
++import org.telegram.messenger.kaven.KavenAbPolls;
+ import org.telegram.messenger.support.SparseLongArray;
+ import org.telegram.messenger.utils.EphemeralMessagesHelper;
+ import org.telegram.messenger.utils.tlutils.AmountUtils;
+@@ -3916,6 +3917,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
+         if (waitingForCallback.containsKey(key)) {
+             return 0;
+         }
++        KavenAbPolls.logVote(messageObject, answers, currentAccount);
+         TLRPC.TL_messages_sendVote req = new TLRPC.TL_messages_sendVote();
+         req.msg_id = messageObject.getId();
+         req.peer = getMessagesController().getInputPeer(messageObject.getDialogId());
+@@ -5300,7 +5302,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
+                 }
+                 PollAttachedMediaPack.setAttachPath(newMsg, newMsg.attachPath, pollIndex);
+                 newMsg.media = pollSendParams.poll;
+-                newMsg.message = pollSendParams.caption;
++                // Kaven: a poll without a caption left the text null, so MessageObject.createMessageSendInfo skipped
++                // the video settings ("ve"), scheduleVideoConvert got none, and a poll video never converted or sent.
++                newMsg.message = pollSendParams.caption != null ? pollSendParams.caption : "";
+                 if (pollSendParams.entities != null && !pollSendParams.entities.isEmpty()) {
+                     newMsg.entities = pollSendParams.entities;
+                     newMsg.flags |= TLRPC.MESSAGE_FLAG_HAS_ENTITIES;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+index 5dc090f..433162b 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+@@ -1024,6 +1024,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+     public static final int INSTANT_BUTTON_TYPE_VOTE_MULTISELECT = 83;
+     public static final int INSTANT_BUTTON_TYPE_ADD_OPTION = 84;
+     public static final int INSTANT_BUTTON_TYPE_AI_STYLE = 85;
++    public static final int INSTANT_BUTTON_TYPE_KAVEN_COMPARE = 86;
+ 
+     static class InstantViewButton {
+         int type;
+@@ -2948,6 +2949,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+                         } else {
+                             if (poll != null && poll.inInputNewOption) {
+                                 delegate.didPressInstantButton(this, ChatMessageCell.INSTANT_BUTTON_TYPE_ADD_OPTION);
++                            } else if (drawInstantViewType == INSTANT_BUTTON_TYPE_KAVEN_COMPARE) {
++                                delegate.didPressInstantButton(this, INSTANT_BUTTON_TYPE_KAVEN_COMPARE);
+                             } else if (drawInstantViewType == INSTANT_BUTTON_TYPE_VIEW_VOTES_PUBLIC_LIST) {
+                                 delegate.didPressInstantButton(this, INSTANT_BUTTON_TYPE_VIEW_VOTES_PUBLIC_LIST);
+                             } else if (drawInstantViewType == INSTANT_BUTTON_TYPE_VOTE_MULTISELECT) {
+@@ -12124,7 +12127,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+                 || drawInstantViewType == INSTANT_BUTTON_TYPE_VIEW_VOTES_AS_AUTHOR_LIST
+                 || drawInstantViewType == INSTANT_BUTTON_TYPE_VIEW_VOTES_PUBLIC_LIST
+                 || drawInstantViewType == INSTANT_BUTTON_TYPE_ADD_OPTION
+-                || drawInstantViewType == INSTANT_BUTTON_TYPE_VOTE_MULTISELECT ? 13 : 34);
++                || drawInstantViewType == INSTANT_BUTTON_TYPE_VOTE_MULTISELECT
++                || drawInstantViewType == INSTANT_BUTTON_TYPE_KAVEN_COMPARE ? 13 : 34);
+             totalHeight += dp(46);
+             if (currentMessageObject.type == MessageObject.TYPE_CONTACT) {
+                 totalHeight += dp(14);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessagePoll.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessagePoll.java
+index 9db6843..af5eb2e 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessagePoll.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessagePoll.java
+@@ -59,6 +59,7 @@ import org.telegram.messenger.MessagesController;
+ import org.telegram.messenger.R;
+ import org.telegram.messenger.SendMessagesHelper;
+ import org.telegram.messenger.UserConfig;
++import org.telegram.messenger.kaven.KavenAbPolls;
+ import org.telegram.messenger.utils.CountdownTimer;
+ import org.telegram.messenger.utils.DrawableUtils;
+ import org.telegram.messenger.utils.tlutils.TlUtils;
+@@ -180,6 +181,18 @@ class ChatMessagePoll {
+             } else {
+                 subtitle = getString(R.string.AnonymousPoll);
+             }
++            // Kaven: readers are told the poll has versions (KAVEN.md), plus question index when multi-question.
++            final org.telegram.messenger.kaven.KavenAbTag kavenTag = KavenAbPolls.tagOf(messageObject);
++            if (kavenTag != null) {
++                String kavenLabel = getString(R.string.KavenPollWithVersions);
++                final int qCount = KavenAbPolls.questionCount(messageObject, cell.currentAccount);
++                if (qCount > 1) {
++                    kavenLabel = kavenLabel + " · " + LocaleController.formatString(R.string.KavenPollQuestionOf, kavenTag.questionIndex + 1, qCount);
++                } else if (kavenTag.questionIndex > 0) {
++                    kavenLabel = kavenLabel + " · " + LocaleController.formatString(R.string.KavenPollQuestionNum, kavenTag.questionIndex + 1);
++                }
++                subtitle = cell.pollClosed ? getString(R.string.FinalResults) + " · " + kavenLabel : kavenLabel;
++            }
+             cell.lastPoll = media.poll;
+             cell.lastPollResults = media.results.results;
+             lastResultsObj = media.results;
+@@ -409,6 +422,10 @@ class ChatMessagePoll {
+                 final int mediaWidth = cell.backgroundWidth - dp(13) - dp(2) - dp(2);
+                 String attachPath = PollAttachedMediaPack.getAttachPath(messageObject.messageOwner, PollAttachedMediaPack.INDEX_DESCRIPTION);
+                 contentDrawable.setMedia(messageObject, media.attached_media, messageObject, mediaWidth, attachPath, !messageIdChanged);
++                // Kaven: a version's picture is blurred until tapped; its video says to watch it to the end (KAVEN.md).
++                final int kavenLock = KavenAbPolls.lockReason(messageObject, cell.currentAccount);
++                contentDrawable.kavenBlurred = kavenLock == KavenAbPolls.LOCK_PICTURE;
++                contentDrawable.setKavenVideoLocked(kavenLock == KavenAbPolls.LOCK_VIDEO);
+                 if (contentDrawable.isHasMedia()) {
+                     contentWidth = mediaWidth;
+                     contentHeight = contentDrawable.getHeightForWidth(contentWidth);
+@@ -741,16 +758,19 @@ class ChatMessagePoll {
+             cell.namesOffset -= dp(1);
+         }
+         cell.instantTextNewLine = false;
+-        if (public_voters || multiple_choice) {
++        final boolean kavenCanCompare = KavenAbPolls.canCompareResults(messageObject, cell.currentAccount);
++        if (public_voters || multiple_choice || kavenCanCompare) {
+             int instantTextWidth = 0;
+-            for (int a = 0; a < 3; a++) {
++            for (int a = 0; a < 4; a++) {
+                 String str;
+                 if (a == 0) {
+                     str = getString(R.string.PollViewResultsNoCaps);
+                 } else if (a == 1) {
+                     str = getString(R.string.PollSubmitVotesNoCaps);
+-                } else {
++                } else if (a == 2) {
+                     str = getString(R.string.NoVotes);
++                } else {
++                    str = getString(R.string.KavenPollCompareVersions);
+                 }
+                 instantTextWidth = Math.max(instantTextWidth, (int) Math.ceil(Theme.chat_instantViewPaint.measureText(str)));
+             }
+@@ -826,9 +846,14 @@ class ChatMessagePoll {
+         final boolean isAnonymousPoll = !media.poll.public_voters;
+ 
+ 
++        final boolean kavenCanCompare = KavenAbPolls.canCompareResults(messageObject, cell.currentAccount);
++
+         if (inInputNewOption) {
+             instantViewType = ChatMessageCell.INSTANT_BUTTON_TYPE_ADD_OPTION;
+             instantViewText = getString(R.string.PollButtonSave);
++        } else if (kavenCanCompare && !(media.poll.multiple_choice && canVote && hasCheckedCheckboxes)) {
++            instantViewType = ChatMessageCell.INSTANT_BUTTON_TYPE_KAVEN_COMPARE;
++            instantViewText = getString(R.string.KavenPollCompareVersions);
+         } else {
+             if (canViewHiddenResultsWithoutVote && !(media.poll.multiple_choice && canVote && hasCheckedCheckboxes)) {
+                 if (isAnonymousPoll) {
+@@ -1013,6 +1038,10 @@ class ChatMessagePoll {
+                     cell.didClickedPollImage(cell, button.pollButtonDrawable.getImageReceiver(), button.answer, button.answer.media, event.getX(), event.getY(), button.answer.unshuffled_index);
+                 } else if (cell.currentMessageObject.scheduled) {
+                     Toast.makeText(cell.getContext(), getString(cell.currentMessageObject.isTodo() ? R.string.MessageScheduledTodo : R.string.MessageScheduledVote), Toast.LENGTH_LONG).show();
++                } else if (!cell.pollVoted && !cell.pollClosed && KavenAbPolls.isVoteLocked(cell.currentMessageObject, cell.currentAccount)) {
++                    // Kaven: no vote until the picture is revealed, or the video is played to the end.
++                    final boolean kavenVideo = KavenAbPolls.lockReason(cell.currentMessageObject, cell.currentAccount) == KavenAbPolls.LOCK_VIDEO;
++                    Toast.makeText(cell.getContext(), getString(kavenVideo ? R.string.KavenPollWatchFirst : R.string.KavenPollRevealFirst), Toast.LENGTH_SHORT).show();
+                 } else {
+                     PollButton button = cell.pollButtons.get(cell.pressedVoteButton);
+                     TLRPC.PollAnswer answer = button.answer;
+@@ -1144,7 +1173,13 @@ class ChatMessagePoll {
+             if (mediaPressedIndex != PollAttachedMediaPack.INDEX_NONE) {
+                 cell.playSoundEffect(SoundEffectConstants.CLICK);
+                 if (mediaPressedIndex == PollAttachedMediaPack.INDEX_DESCRIPTION) {
+-                    cell.didClickedPollImage(cell, contentDrawable.getImageReceiver(), null, contentDrawable.getMedia(), x, y, PollAttachedMediaPack.INDEX_DESCRIPTION);
++                    if (contentDrawable.kavenBlurred) {
++                        // Kaven: the first tap reveals the picture and unlocks the vote; the tap is logged (KAVEN.md).
++                        KavenAbPolls.markRevealed(cell.currentMessageObject, cell.currentAccount);
++                        contentDrawable.kavenBlurred = false;
++                    } else {
++                        cell.didClickedPollImage(cell, contentDrawable.getImageReceiver(), null, contentDrawable.getMedia(), x, y, PollAttachedMediaPack.INDEX_DESCRIPTION);
++                    }
+                 } else if (mediaPressedIndex == PollAttachedMediaPack.INDEX_EXPLANATION) {
+                     cell.didClickedPollImage(cell, explanationDrawable.getImageReceiver(), null, explanationDrawable.getMedia(), x, y, PollAttachedMediaPack.INDEX_EXPLANATION);
+                 }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java
+index 698bf4d..dbf5998 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java
+@@ -85,6 +85,7 @@ import org.telegram.messenger.SharedConfig;
+ import org.telegram.messenger.UserConfig;
+ import org.telegram.messenger.UserObject;
+ import org.telegram.messenger.Utilities;
++import org.telegram.messenger.kaven.KavenAbPolls;
+ import org.telegram.messenger.utils.DrawableUtils;
+ import org.telegram.tgnet.ConnectionsManager;
+ import org.telegram.tgnet.TLObject;
+@@ -1986,7 +1987,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
+                                         messageString = getString(R.string.BoostingGiveawayResults);
+                                     } else if (message.messageOwner.media instanceof TLRPC.TL_messageMediaPoll) {
+                                         TLRPC.TL_messageMediaPoll mediaPoll = (TLRPC.TL_messageMediaPoll) message.messageOwner.media;
+-                                        if (mediaPoll.poll.question != null && mediaPoll.poll.question.entities != null) {
++                                        if (KavenAbPolls.tagOf(message) != null) {
++                                            // Kaven: no version's wording in the chat list; the reader may see another version.
++                                            messageString = DialogMediaIconsHelper.addDialogMediaSpan(getString(R.string.KavenPollWithVersions), R.drawable.dialog_media_poll_20, false);
++                                        } else if (mediaPoll.poll.question != null && mediaPoll.poll.question.entities != null) {
+                                             SpannableString questionText = new SpannableString(mediaPoll.poll.question.text);
+                                             MediaDataController.addTextStyleRuns(mediaPoll.poll.question.entities, mediaPoll.poll.question.text, questionText);
+                                             MediaDataController.addAnimatedEmojiSpans(mediaPoll.poll.question.entities, questionText, Theme.dialogs_messagePaint[paintIndex].getFontMetricsInt());
+@@ -6059,7 +6063,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
+             int colorKey = Theme.key_chats_attachMessage;
+             if (message.messageOwner.media instanceof TLRPC.TL_messageMediaPoll) {
+                 TLRPC.TL_messageMediaPoll mediaPoll = (TLRPC.TL_messageMediaPoll) message.messageOwner.media;
+-                if (mediaPoll.poll.question != null && mediaPoll.poll.question.entities != null) {
++                if (KavenAbPolls.tagOf(message) != null) {
++                    innerMessage = DialogMediaIconsHelper.addDialogMediaSpan(getString(R.string.KavenPollWithVersions), R.drawable.dialog_media_poll_20, true);
++                } else if (mediaPoll.poll.question != null && mediaPoll.poll.question.entities != null) {
+                     SpannableString questionText = new SpannableString(mediaPoll.poll.question.text.replace('\n', ' '));
+                     MediaDataController.addTextStyleRuns(mediaPoll.poll.question.entities, mediaPoll.poll.question.text, questionText);
+                     MediaDataController.addAnimatedEmojiSpans(mediaPoll.poll.question.entities, questionText, Theme.dialogs_messagePaint[paintIndex].getFontMetricsInt());
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+index a54b134..5251517 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -195,6 +195,8 @@ import org.telegram.messenger.TranslateController;
+ import org.telegram.messenger.UserConfig;
+ import org.telegram.messenger.UserObject;
+ import org.telegram.messenger.Utilities;
++import org.telegram.messenger.kaven.KavenAbPolls;
++import org.telegram.messenger.kaven.KavenAbTag;
+ import org.telegram.messenger.VideoEditedInfo;
+ import org.telegram.messenger.browser.Browser;
+ import org.telegram.messenger.camera.CameraView;
+@@ -1297,6 +1299,7 @@ public class ChatActivity extends BaseFragment implements
+     public final static int OPTION_WELCOME_REVERT = 116;
+     public final static int OPTION_SEND_MONEY = 117;
+     public final static int OPTION_STOP_LIVE_LOCATION = 118;
++    public final static int OPTION_KAVEN_COMPARE = 119;
+ 
+     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
+             NotificationCenter.messagesRead,
+@@ -2952,6 +2955,7 @@ public class ChatActivity extends BaseFragment implements
+             .add(NotificationCenter.dialogIsTranslatable)
+             .add(NotificationCenter.messageTranslated)
+             .add(NotificationCenter.messageTranslating)
++            .add(NotificationCenter.kavenAbPollsDidChange)
+             .add(NotificationCenter.onReceivedChannelDifference)
+             .add(NotificationCenter.storiesUpdated)
+             .add(NotificationCenter.channelRecommendationsLoaded)
+@@ -21526,6 +21530,9 @@ public class ChatActivity extends BaseFragment implements
+         } else if (first) {
+             hasAllMentionsLocal = true;
+         }
++        // Kaven: scan the loaded batch first so multi-question counts and already-voted/closed questions are known before hiding.
++        KavenAbPolls.observeMessages(messArr, currentAccount);
++
+         if (load_type == 4) {
+             startLoadFromMessageId = loaded_max_id;
+ 
+@@ -21535,6 +21542,10 @@ public class ChatActivity extends BaseFragment implements
+                     startLoadFromMessageId = messArr.get(a - 1).getId();
+                     break;
+                 }
++                // Kaven: don't open the chat on a hidden poll version; step on, past consecutive versions.
++                if (obj.getId() == startLoadFromMessageId && KavenAbPolls.isHiddenVersion(obj, currentAccount)) {
++                    startLoadFromMessageId = messArr.get(a - 1).getId();
++                }
+             }
+         }
+ 
+@@ -21918,6 +21929,13 @@ public class ChatActivity extends BaseFragment implements
+             if (obj.type < 0 || loadIndex == 1 && action instanceof TLRPC.TL_messageActionChatMigrateTo) {
+                 continue;
+             }
++            // Kaven: each reader sees one version of a versioned poll, and follow-up questions unlock one by one.
++            if (KavenAbPolls.isHiddenVersion(obj, currentAccount)) {
++                if (!KavenAbPolls.isWrongVersion(obj, currentAccount)) {
++                    kavenStashDeferredQuestion(obj);
++                }
++                continue;
++            }
+ 
+             if (currentChat != null && currentChat.creator && (action instanceof TLRPC.TL_messageActionChatCreate || dropPhotoAction != null && action == dropPhotoAction)) {
+                 continue;
+@@ -23125,6 +23143,7 @@ public class ChatActivity extends BaseFragment implements
+             boolean conversion = false;
+             boolean deletedThreadMessage = false;
+             for (int msg_id : markAsDeletedMessages) {
++                kavenRemoveDeferredQuestion(msg_id);
+                 MessageObject msg = messagesDict[0].get(msg_id);
+                 if (msg_id == threadMessageId) {
+                     deletedThreadMessage = true;
+@@ -23187,6 +23206,7 @@ public class ChatActivity extends BaseFragment implements
+                 return;
+             }
+             Integer msgId = (Integer) args[0];
++            kavenUpdateDeferredQuestionId(msgId, (Integer) args[1], args.length > 2 && args[2] instanceof TLRPC.Message ? (TLRPC.Message) args[2] : null);
+             MessageObject obj = messagesDict[0].get(msgId);
+             if (isThreadChat() && pendingSendMessagesDict.size() > 0) {
+                 MessageObject object = pendingSendMessagesDict.get(msgId);
+@@ -23910,6 +23930,7 @@ public class ChatActivity extends BaseFragment implements
+                         isQuiz = media.poll.quiz;
+                     }
+                     MessageObject.updatePollResults(media, results);
++                    KavenAbPolls.observeMessage(object, currentAccount);
+                     if (chatAdapter != null) {
+                         pollView = chatAdapter.updateRowWithMessageObject(object, true, false);
+                     }
+@@ -23955,6 +23976,13 @@ public class ChatActivity extends BaseFragment implements
+                     }
+                 }
+             }
++            kavenUpdateDeferredPollResults(pollId, (TLRPC.TL_poll) args[1], (TLRPC.PollResults) args[2]);
++            kavenRevealDeferredQuestions();
++        } else if (id == NotificationCenter.kavenAbPollsDidChange) {
++            long changedDialogId = (Long) args[0];
++            if (changedDialogId == dialog_id) {
++                kavenRevealDeferredQuestions();
++            }
+         } else if (id == NotificationCenter.didUpdateExtendedMedia) {
+             long did = (Long) args[0];
+             doOnIdle(() -> {
+@@ -26171,6 +26199,96 @@ public class ChatActivity extends BaseFragment implements
+     private Runnable updateStreamingTopic;
+ 
+     private ArrayList<MessageObject> notPushedSponsoredMessages;
++    private final ArrayList<MessageObject> kavenDeferredQuestions = new ArrayList<>();
++
++    private void kavenStashDeferredQuestion(MessageObject obj) {
++        if (obj == null) {
++            return;
++        }
++        final int id = obj.getId();
++        for (int i = 0; i < kavenDeferredQuestions.size(); i++) {
++            if (kavenDeferredQuestions.get(i).getId() == id) {
++                kavenDeferredQuestions.set(i, obj);
++                return;
++            }
++        }
++        kavenDeferredQuestions.add(obj);
++    }
++
++    private void kavenRemoveDeferredQuestion(int msgId) {
++        for (int i = kavenDeferredQuestions.size() - 1; i >= 0; i--) {
++            if (kavenDeferredQuestions.get(i).getId() == msgId) {
++                kavenDeferredQuestions.remove(i);
++            }
++        }
++    }
++
++    private void kavenUpdateDeferredQuestionId(int oldId, int newId, TLRPC.Message newMsg) {
++        for (int i = 0; i < kavenDeferredQuestions.size(); i++) {
++            final MessageObject deferred = kavenDeferredQuestions.get(i);
++            if (deferred.getId() == oldId) {
++                deferred.messageOwner.id = newId;
++                if (newMsg != null) {
++                    deferred.messageOwner.date = newMsg.date;
++                    if (newMsg.media != null) {
++                        deferred.messageOwner.media = newMsg.media;
++                    }
++                }
++                break;
++            }
++        }
++    }
++
++    private void kavenUpdateDeferredPollResults(long pollId, TLRPC.TL_poll poll, TLRPC.PollResults results) {
++        for (int i = 0; i < kavenDeferredQuestions.size(); i++) {
++            final MessageObject deferred = kavenDeferredQuestions.get(i);
++            if (deferred.getPollId() == pollId && deferred.messageOwner.media instanceof TLRPC.TL_messageMediaPoll) {
++                final TLRPC.TL_messageMediaPoll media = (TLRPC.TL_messageMediaPoll) deferred.messageOwner.media;
++                if (poll != null) {
++                    media.poll = poll;
++                }
++                MessageObject.updatePollResults(media, results);
++                KavenAbPolls.observeMessage(deferred, currentAccount);
++            }
++        }
++    }
++
++    private void kavenRevealDeferredQuestions() {
++        if (kavenDeferredQuestions.isEmpty()) {
++            return;
++        }
++        final ArrayList<MessageObject> unlocked = new ArrayList<>();
++        for (int i = kavenDeferredQuestions.size() - 1; i >= 0; i--) {
++            final MessageObject deferred = kavenDeferredQuestions.get(i);
++            if (!KavenAbPolls.isHiddenVersion(deferred, currentAccount)) {
++                kavenDeferredQuestions.remove(i);
++                if (messagesDict[0].indexOfKey(deferred.getId()) < 0) {
++                    unlocked.add(deferred);
++                }
++            }
++        }
++        if (unlocked.isEmpty()) {
++            return;
++        }
++        unlocked.sort((a, b) -> {
++            final KavenAbTag ta = KavenAbPolls.tagOf(a);
++            final KavenAbTag tb = KavenAbPolls.tagOf(b);
++            final int qa = ta != null ? ta.questionIndex : 0;
++            final int qb = tb != null ? tb.questionIndex : 0;
++            if (qa != qb) {
++                return Integer.compare(qa, qb);
++            }
++            return Integer.compare(a.getId(), b.getId());
++        });
++        final boolean prevForwardEnd = forwardEndReached[0];
++        forwardEndReached[0] = true;
++        try {
++            processNewMessages(unlocked, true);
++        } finally {
++            forwardEndReached[0] = prevForwardEnd;
++        }
++    }
++
+     private void processNewMessages(ArrayList<MessageObject> arr) {
+         processNewMessages(arr, true);
+     }
+@@ -26411,6 +26529,8 @@ public class ChatActivity extends BaseFragment implements
+             }
+         }
+ 
++        KavenAbPolls.observeMessages(arr, currentAccount);
++
+         boolean needMoveScrollToLastMessage = false;
+ 
+         boolean reloadMegagroup = false;
+@@ -26472,6 +26592,12 @@ public class ChatActivity extends BaseFragment implements
+                 if (obj.type < 0 || messagesDict[0].indexOfKey(messageId) >= 0) {
+                     continue;
+                 }
++                if (KavenAbPolls.isHiddenVersion(obj, currentAccount)) {
++                    if (!KavenAbPolls.isWrongVersion(obj, currentAccount)) {
++                        kavenStashDeferredQuestion(obj);
++                    }
++                    continue;
++                }
+                 if (currentChat != null && currentChat.creator && (!ChatObject.isChannel(currentChat) || currentChat.megagroup) && (action instanceof TLRPC.TL_messageActionChatCreate || action instanceof TLRPC.TL_messageActionChatEditPhoto && messages.size() < 2)) {
+                     continue;
+                 }
+@@ -26608,6 +26734,12 @@ public class ChatActivity extends BaseFragment implements
+                 if (obj.type < 0 || messagesDict[0].indexOfKey(messageId) >= 0) {
+                     continue;
+                 }
++                if (KavenAbPolls.isHiddenVersion(obj, currentAccount)) {
++                    if (!KavenAbPolls.isWrongVersion(obj, currentAccount)) {
++                        kavenStashDeferredQuestion(obj);
++                    }
++                    continue;
++                }
+                 if (currentChat != null && currentChat.creator && (!ChatObject.isChannel(currentChat) || currentChat.megagroup) && (action instanceof TLRPC.TL_messageActionChatCreate || action instanceof TLRPC.TL_messageActionChatEditPhoto && messages.size() < 2)) {
+                     continue;
+                 }
+@@ -35118,6 +35250,12 @@ public class ChatActivity extends BaseFragment implements
+                 }
+                 break;
+             }
++            case OPTION_KAVEN_COMPARE: {
++                if (selectedObject != null) {
++                    presentFragment(new org.telegram.ui.Components.poll.KavenResultsActivity(selectedObject, currentChat != null ? currentChat.title : ""));
++                }
++                break;
++            }
+             case OPTION_STOP_POLL_OR_QUIZ: {
+                 MessageObject object = selectedObject;
+                 AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), themeDelegate);
+@@ -42390,6 +42528,8 @@ public class ChatActivity extends BaseFragment implements
+                         };
+                         messages.add(msgObj);
+                         indexes.add(PollAttachedMediaPack.INDEX_DESCRIPTION);
++                        // Kaven: the viewer plays a copy of the poll message; link it so the end of the clip counts (KAVEN.md).
++                        KavenAbPolls.trackVideo(msgObj, messageObject);
+                     }
+                 }
+                 if (messageObject.expandedExplanation && messageMediaPoll.results != null && messageMediaPoll.results.solution_media != null) {
+@@ -42739,6 +42879,8 @@ public class ChatActivity extends BaseFragment implements
+                 didPressAppUpdateButtonInternal();
+             } else if (type == ChatMessageCell.INSTANT_BUTTON_TYPE_ADD_OPTION) {
+                 pollAddOptionModeComplete(cell);
++            } else if (type == ChatMessageCell.INSTANT_BUTTON_TYPE_KAVEN_COMPARE) {
++                presentFragment(new org.telegram.ui.Components.poll.KavenResultsActivity(messageObject, currentChat != null ? currentChat.title : ""));
+             } else if (type == ChatMessageCell.INSTANT_BUTTON_TYPE_VIEW_VOTES_PUBLIC_LIST) {
+                 PollVotesAlert.showForPoll(ChatActivity.this, messageObject);
+             } else if (type == 0) {
+@@ -46727,6 +46869,12 @@ public class ChatActivity extends BaseFragment implements
+                             }
+                         }
+ 
++                        if (selectedObject.type == MessageObject.TYPE_POLL && KavenAbPolls.canCompareResults(selectedObject, currentAccount)) {
++                            items.add(LocaleController.getString(R.string.KavenPollCompareVersions));
++                            options.add(OPTION_KAVEN_COMPARE);
++                            icons.add(R.drawable.msg_stats);
++                        }
++
+                         if (selectedObject.type == MessageObject.TYPE_POLL && !message.isPollClosed()) {
+                             TLRPC.MessageMedia media = MessageObject.getMedia(selectedObject);
+                             if (media instanceof TLRPC.TL_messageMediaPoll) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertPollLayout.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertPollLayout.java
+index e61a6da..a175e58 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertPollLayout.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertPollLayout.java
+@@ -19,25 +19,33 @@ import android.graphics.Paint;
+ import android.graphics.PorterDuff;
+ import android.graphics.PorterDuffColorFilter;
+ import android.graphics.Rect;
++import android.graphics.Typeface;
+ import android.graphics.drawable.ColorDrawable;
+ import android.graphics.drawable.Drawable;
+ import android.net.Uri;
+ import android.os.Build;
+ import android.text.Editable;
++import android.text.InputFilter;
++import android.text.InputType;
+ import android.text.SpannableString;
+ import android.text.Spanned;
+ import android.text.TextUtils;
+ import android.text.TextWatcher;
+ import android.text.style.ImageSpan;
++import android.util.TypedValue;
+ import android.view.ActionMode;
+ import android.view.Gravity;
+ import android.view.KeyEvent;
+ import android.view.Menu;
++import android.view.MotionEvent;
+ import android.view.View;
+ import android.view.ViewGroup;
+ import android.view.inputmethod.EditorInfo;
+ import android.widget.FrameLayout;
++import android.widget.ImageView;
++import android.widget.LinearLayout;
+ import android.widget.TextView;
++import android.widget.Toast;
+ 
+ import org.telegram.messenger.AccountInstance;
+ import org.telegram.messenger.AndroidUtilities;
+@@ -51,6 +59,7 @@ import org.telegram.messenger.MessageObject;
+ import org.telegram.messenger.MessagesController;
+ import org.telegram.messenger.NotificationCenter;
+ import org.telegram.messenger.R;
++import org.telegram.messenger.kaven.KavenAbTag;
+ import org.telegram.messenger.SendMessagesHelper;
+ import org.telegram.messenger.UserConfig;
+ import org.telegram.messenger.Utilities;
+@@ -72,6 +81,8 @@ import org.telegram.ui.Cells.TextCell;
+ import org.telegram.ui.Cells.TextCheckCell;
+ import org.telegram.ui.Cells.TextInfoPrivacyCell;
+ import org.telegram.ui.ChatActivity;
++import org.telegram.ui.Components.poll.KavenPollPreviewSheet;
++import org.telegram.ui.Components.poll.PollAttachButton;
+ import org.telegram.ui.Components.poll.PollAttachedMedia;
+ import org.telegram.ui.Components.poll.WebPageLoader;
+ import org.telegram.ui.Components.poll.attached.PollAttachedMediaFile;
+@@ -181,8 +192,59 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+ 
+     private final ToggleRow poll2vSubscribersOnlyRow = new ToggleRow();
+     private final ToggleRow poll2vLimitByCountryRow = new ToggleRow();
++    // Kaven A/B polls (KAVEN.md): the Versions switch, what changes (wording, picture or video), and each version.
++    private static final int KAVEN_MODE_WORDING = 0;
++    private static final int KAVEN_MODE_PICTURE = 1;
++    private static final int KAVEN_MODE_VIDEO = 2;
++    private final ToggleRow kavenVersionsRow = new ToggleRow();
++    private int kavenTestMode = KAVEN_MODE_WORDING;
++    private int kavenModeHeaderRow = -1;
++    private int kavenModePickerRow = -1;
++    private int kavenModeSpacerRow = -1;
++    private int kavenVersionARow = -1;
++    private int kavenVersionBRow = -1;
++    private int kavenVersionNeutralRow = -1;
++    private int kavenVersionsInfoRow = -1;
++    private int kavenExtraStartRow = -1;
++    private int kavenExtraEndRow = -1;
++    private int kavenAddQuestionRow = -1;
++    private int kavenPreviewRow = -1;
++    private int kavenExtraInfoRow = -1;
++    private int kavenAnonymousInfoRow = -1;
++    private CharSequence kavenVersionBQuestion;
++    // Extra follow-up questions (Q2..Q10, up to 9 extra = 10 total, matching tag questionIndex 0..9).
++    private static final int KAVEN_MAX_EXTRA_QUESTIONS = 9;
++    private static final int KAVEN_MAX_EXTRA_ANSWERS = 12;
++    private static final class KavenExtraQuestion {
++        CharSequence question = "";
++        final ArrayList<CharSequence> answers = new ArrayList<>();
++        KavenExtraQuestion() {
++            answers.add("");
++            answers.add("");
++        }
++    }
++    private static final class KavenExtraRow {
++        static final int HEADER = 0;
++        static final int QUESTION = 1;
++        static final int ANSWER = 2;
++        static final int ADD_ANSWER = 3;
++        static final int SPACER = 4;
++        final int questionIndex;
++        final int kind;
++        final int answerIndex;
++        KavenExtraRow(int questionIndex, int kind, int answerIndex) {
++            this.questionIndex = questionIndex;
++            this.kind = kind;
++            this.answerIndex = answerIndex;
++        }
++    }
++    private final ArrayList<KavenExtraQuestion> kavenExtraQuestions = new ArrayList<>();
++    private final ArrayList<KavenExtraRow> kavenExtraRows = new ArrayList<>();
++    // Media indices for the picture or video of version B and the neutral version; version A's is INDEX_DESCRIPTION.
++    private static final int KAVEN_INDEX_VERSION_B = -20;
++    private static final int KAVEN_INDEX_VERSION_NEUTRAL = -21;
+     private final ToggleRow[] toggleRows = new ToggleRow[] {
+-        poll2vSubscribersOnlyRow, poll2vLimitByCountryRow
++        poll2vSubscribersOnlyRow, poll2vLimitByCountryRow, kavenVersionsRow
+     };
+ 
+     private ArrayList<String> countriesList = new ArrayList<>();
+@@ -442,6 +504,34 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+                 io.show();
+             } else if (position == addAnswerRow) {
+                 addNewField();
++            } else if (position == kavenVersionARow) {
++                kavenOpenMediaPicker(PollAttachedMediaPack.INDEX_DESCRIPTION);
++            } else if (position == kavenVersionBRow && kavenTestMode != KAVEN_MODE_WORDING) {
++                kavenOpenMediaPicker(KAVEN_INDEX_VERSION_B);
++            } else if (position == kavenVersionNeutralRow) {
++                kavenOpenMediaPicker(KAVEN_INDEX_VERSION_NEUTRAL);
++            } else if (position == kavenAddQuestionRow) {
++                if (kavenExtraQuestions.size() < KAVEN_MAX_EXTRA_QUESTIONS) {
++                    kavenExtraQuestions.add(new KavenExtraQuestion());
++                    updateRows();
++                    listAdapter.notifyDataSetChanged();
++                    checkDoneButton();
++                }
++            } else if (position == kavenPreviewRow) {
++                kavenOpenPreview();
++            } else if (kavenExtraRowAt(position) != null) {
++                final KavenExtraRow extraRow = kavenExtraRowAt(position);
++                if (extraRow.kind == KavenExtraRow.ADD_ANSWER && extraRow.questionIndex < kavenExtraQuestions.size()) {
++                    final KavenExtraQuestion eq = kavenExtraQuestions.get(extraRow.questionIndex);
++                    if (eq.answers.size() < KAVEN_MAX_EXTRA_ANSWERS) {
++                        eq.answers.add("");
++                        updateRows();
++                        listAdapter.notifyDataSetChanged();
++                        checkDoneButton();
++                    }
++                }
++            } else if (position == kavenAnonymousInfoRow || position == kavenModePickerRow) {
++                return;
+             } else if (view instanceof TextCheckCell || view instanceof PollCreateCheckCell) {
+                 boolean checked = false;
+                 boolean wasChecksBefore = quizPoll;
+@@ -463,6 +553,29 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+                                 poll2vLimitByCountryRow.removeRows(1);
+                             }
+                             updateRows();
++                        } else if (position == kavenVersionsRow.row) {
++                            listView.setItemAnimator(null);
++                            if (checked) {
++                                final PollAttachedMedia qMedia = attachedMedia.get(PollAttachedMediaPack.INDEX_DESCRIPTION);
++                                if (kavenIsPicture(qMedia)) {
++                                    kavenTestMode = KAVEN_MODE_PICTURE;
++                                } else if (kavenIsVideo(qMedia)) {
++                                    kavenTestMode = KAVEN_MODE_VIDEO;
++                                } else {
++                                    kavenTestMode = KAVEN_MODE_WORDING;
++                                }
++                                if (pollLimitDuration == 0 && pollLimitDeadline == 0) {
++                                    pollLimitDuration = 86400;
++                                    pollLimitDeadline = 0;
++                                }
++                                hideResults = true;
++                            }
++                            view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
++                            updateRows();
++                            listAdapter.notifyDataSetChanged();
++                            if (checked) {
++                                listView.post(() -> layoutManager.scrollToPositionWithOffset(1, AndroidUtilities.statusBarHeight + AndroidUtilities.dp(72)));
++                            }
+                         }
+                         done = true;
+                         break;
+@@ -841,6 +954,47 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+             return;
+         }
+ 
++        // Kaven: in a poll with versions only the questions carry pictures/videos; an answer with media drops its option bytes.
++        if (kavenVersionsOn()) {
++            for (int i = 0; i < attachedMedia.medias.size(); i++) {
++                final int key = attachedMedia.medias.keyAt(i);
++                if (key != PollAttachedMediaPack.INDEX_DESCRIPTION && key != KAVEN_INDEX_VERSION_B && key != KAVEN_INDEX_VERSION_NEUTRAL) {
++                    Toast.makeText(getContext(), getString(R.string.KavenPollVersionsNoMedia), Toast.LENGTH_LONG).show();
++                    return;
++                }
++            }
++            if (kavenTestMode == KAVEN_MODE_WORDING) {
++                if (attachedMedia.get(PollAttachedMediaPack.INDEX_DESCRIPTION) != null) {
++                    Toast.makeText(getContext(), getString(R.string.KavenPollWordingNoMedia), Toast.LENGTH_LONG).show();
++                    return;
++                }
++                if (TextUtils.isEmpty(getFixedString(kavenVersionBQuestion))) {
++                    Toast.makeText(getContext(), getString(R.string.KavenPollVersionBWordingNeeded), Toast.LENGTH_LONG).show();
++                    return;
++                }
++            } else if (kavenTestMode == KAVEN_MODE_PICTURE) {
++                if (kavenMediaForCurrentMode(PollAttachedMediaPack.INDEX_DESCRIPTION) == null
++                        || kavenMediaForCurrentMode(KAVEN_INDEX_VERSION_B) == null) {
++                    Toast.makeText(getContext(), getString(R.string.KavenPollPicturesNeeded), Toast.LENGTH_LONG).show();
++                    return;
++                }
++            } else if (kavenTestMode == KAVEN_MODE_VIDEO) {
++                if (kavenMediaForCurrentMode(PollAttachedMediaPack.INDEX_DESCRIPTION) == null
++                        || kavenMediaForCurrentMode(KAVEN_INDEX_VERSION_B) == null) {
++                    Toast.makeText(getContext(), getString(R.string.KavenPollVideosNeeded), Toast.LENGTH_LONG).show();
++                    return;
++                }
++            }
++            for (int q = 0; q < kavenExtraQuestions.size(); q++) {
++                if (!kavenIsExtraQuestionValid(kavenExtraQuestions.get(q))) {
++                    Toast.makeText(getContext(), formatString(R.string.KavenPollExtraQuestionNeeded, q + 2), Toast.LENGTH_LONG).show();
++                    return;
++                }
++            }
++        } else {
++            attachedMedia.remove(KAVEN_INDEX_VERSION_B);
++            attachedMedia.remove(KAVEN_INDEX_VERSION_NEUTRAL);
++        }
+ 
+         for (int index = 0; index < answers.length; index++) {
+             if (TextUtils.isEmpty(getFixedString(answers[index]))) {
+@@ -896,6 +1050,11 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+         poll.poll.question.text = questionText.toString();
+         poll.poll.question.entities = questionEntities;
+ 
++        final String kavenGroupId = kavenVersionsOn() ? KavenAbTag.newGroupId() : null;
++        final PollAttachedMedia kavenMediaA = kavenGroupId != null ? kavenMediaForCurrentMode(PollAttachedMediaPack.INDEX_DESCRIPTION) : null;
++        final PollAttachedMedia kavenMediaB = kavenGroupId != null ? kavenMediaForCurrentMode(KAVEN_INDEX_VERSION_B) : null;
++        final PollAttachedMedia kavenMediaN = kavenGroupId != null ? kavenMediaForCurrentMode(KAVEN_INDEX_VERSION_NEUTRAL) : null;
++        final int kavenVersionCount = (kavenTestMode != KAVEN_MODE_WORDING && kavenMediaN != null) ? 3 : 2;
+         ArrayList<Integer> correctAnswers = new ArrayList<>(maxAnswersCount);
+         for (int a = 0; a < answers.length; a++) {
+             if (TextUtils.isEmpty(getFixedString(answers[a]))) {
+@@ -919,8 +1078,12 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+             answer.text = new TLRPC.TL_textWithEntities();
+             answer.text.text = answerText.toString();
+             answer.text.entities = answerEntities;
+-            answer.option = new byte[1];
+-            answer.option[0] = (byte) (48 + poll.poll.answers.size());
++            if (kavenGroupId != null) {
++                answer.option = KavenAbTag.encode(poll.poll.answers.size(), kavenGroupId, 0, KavenAbTag.VERSION_A, kavenVersionCount);
++            } else {
++                answer.option = new byte[1];
++                answer.option[0] = (byte) (48 + poll.poll.answers.size());
++            }
+             if ((multipleChoise || quizPoll) && answersChecks[a]) {
+                 correctAnswers.add(poll.poll.answers.size());
+             }
+@@ -940,20 +1103,360 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+                 poll.results.flags |= 16;
+             }
+         }
++        // Kaven: with Versions on, each version posts as its own poll with tagged answers (KAVEN.md, decision 7).
++        // Only one thing changes per poll (wording, picture or video). Each version gets its own media pack, holding
++        // its picture or video as the question's media: one pack can't serve several uploads.
++        // Extra questions (Q2..Q10) post after Q1, one poll per version with the same groupId and questionIndex = q.
++        final ArrayList<TLRPC.TL_messageMediaPoll> polls = new ArrayList<>();
++        final ArrayList<PollAttachedMediaPack> packs = new ArrayList<>();
++        final ArrayList<CharSequence> captions = new ArrayList<>();
++        final ArrayList<ArrayList<Integer>> corrects = new ArrayList<>();
++        polls.add(poll);
++        captions.add(descriptionString);
++        corrects.add(correctAnswers);
++        if (kavenGroupId == null) {
++            packs.add(attachedMedia);
++        } else {
++            packs.add(kavenPackWith(kavenMediaA));
++            final CharSequence versionBQuestion = kavenTestMode == KAVEN_MODE_WORDING ? kavenVersionBQuestion : questionString;
++            polls.add(kavenCopyForVersion(poll, versionBQuestion, kavenGroupId, 0, KavenAbTag.VERSION_B, kavenVersionCount));
++            packs.add(kavenPackWith(kavenMediaB));
++            captions.add(descriptionString);
++            corrects.add(correctAnswers);
++            if (kavenVersionCount == 3) {
++                polls.add(kavenCopyForVersion(poll, questionString, kavenGroupId, 0, KavenAbTag.VERSION_NEUTRAL, kavenVersionCount));
++                packs.add(kavenPackWith(kavenMediaN));
++                captions.add(descriptionString);
++                corrects.add(correctAnswers);
++            }
++            final char[] versions = kavenVersionCount == 3
++                ? new char[] { KavenAbTag.VERSION_A, KavenAbTag.VERSION_B, KavenAbTag.VERSION_NEUTRAL }
++                : new char[] { KavenAbTag.VERSION_A, KavenAbTag.VERSION_B };
++            for (int eqIdx = 0; eqIdx < kavenExtraQuestions.size(); eqIdx++) {
++                final KavenExtraQuestion eq = kavenExtraQuestions.get(eqIdx);
++                final int qIndex = eqIdx + 1;
++                for (char ver : versions) {
++                    polls.add(kavenBuildExtraPoll(poll, eq, kavenGroupId, qIndex, ver, kavenVersionCount));
++                    packs.add(new PollAttachedMediaPack());
++                    captions.add(null);
++                    corrects.add(new ArrayList<>());
++                }
++            }
++        }
++        final int kavenQuestionCount = kavenGroupId != null ? (1 + kavenExtraQuestions.size()) : 1;
+         ChatActivity chatActivity = (ChatActivity) parentAlert.baseFragment;
+-        AlertsCreator.ensurePaidMessageConfirmation(parentAlert.currentAccount, parentAlert.getDialogId(), 1 + parentAlert.getAdditionalMessagesCount(), payStars -> {
++        AlertsCreator.ensurePaidMessageConfirmation(parentAlert.currentAccount, parentAlert.getDialogId(), polls.size() + parentAlert.getAdditionalMessagesCount(), payStars -> {
+             if (chatActivity.isInScheduleMode()) {
+                 AlertsCreator.createScheduleDatePickerDialog(chatActivity.getParentActivity(), chatActivity.getDialogId(), (notify, scheduleDate, scheduleRepeatPeriod) -> {
+-                    delegate.sendPoll(poll, descriptionString, attachedMedia, correctAnswers, notify, scheduleDate, payStars);
++                    for (int i = 0; i < polls.size(); i++) {
++                        delegate.sendPoll(polls.get(i), captions.get(i), packs.get(i), corrects.get(i), notify, scheduleDate, payStars);
++                    }
+                     parentAlert.dismiss(true);
+                 });
+             } else {
+-                delegate.sendPoll(poll, descriptionString, attachedMedia, correctAnswers, true, 0, payStars);
++                for (int i = 0; i < polls.size(); i++) {
++                    delegate.sendPoll(polls.get(i), captions.get(i), packs.get(i), corrects.get(i), true, 0, payStars);
++                }
+                 parentAlert.dismiss(true);
+             }
++            if (kavenGroupId != null) {
++                // Kaven: the owner's account sees one version too, so say which, or the other polls look lost.
++                final KavenAbTag tag = KavenAbTag.decode(poll.poll.answers.get(0).option);
++                final char seen = tag.versionFor(UserConfig.getInstance(parentAlert.currentAccount).getClientUserId());
++                final String posted;
++                if (kavenQuestionCount > 1) {
++                    posted = seen == KavenAbTag.VERSION_NEUTRAL
++                        ? formatString(R.string.KavenPollMultiPostedNeutral, kavenQuestionCount, kavenVersionCount)
++                        : formatString(R.string.KavenPollMultiPosted, kavenQuestionCount, kavenVersionCount, String.valueOf(seen));
++                } else {
++                    posted = seen == KavenAbTag.VERSION_NEUTRAL
++                        ? formatString(R.string.KavenPollVersionsPostedNeutral, kavenVersionCount)
++                        : formatString(R.string.KavenPollVersionsPosted, kavenVersionCount, String.valueOf(seen));
++                }
++                Toast.makeText(getContext(), posted, Toast.LENGTH_LONG).show();
++            }
+         });
+     }
+ 
++    private boolean kavenVersionsOn() {
++        return kavenVersionsRow.row >= 0 && kavenVersionsRow.checked;
++    }
++
++    private void kavenOpenPreview() {
++        if (!kavenVersionsOn()) {
++            return;
++        }
++        final CharSequence q1Text = getFixedString(questionString);
++        if (TextUtils.isEmpty(q1Text)) {
++            Toast.makeText(getContext(), getString(R.string.QuestionHint), Toast.LENGTH_SHORT).show();
++            return;
++        }
++        final ArrayList<CharSequence> q1Answers = new ArrayList<>();
++        for (int a = 0; a < answers.length; a++) {
++            final CharSequence ans = getFixedString(answers[a]);
++            if (!TextUtils.isEmpty(ans)) {
++                q1Answers.add(ans);
++            }
++        }
++        if (q1Answers.isEmpty()) {
++            Toast.makeText(getContext(), getString(R.string.AddAnOption), Toast.LENGTH_SHORT).show();
++            return;
++        }
++        if (kavenTestMode == KAVEN_MODE_WORDING) {
++            if (attachedMedia.get(PollAttachedMediaPack.INDEX_DESCRIPTION) != null) {
++                Toast.makeText(getContext(), getString(R.string.KavenPollWordingNoMedia), Toast.LENGTH_LONG).show();
++                return;
++            }
++            if (TextUtils.isEmpty(getFixedString(kavenVersionBQuestion))) {
++                Toast.makeText(getContext(), getString(R.string.KavenPollVersionBWordingNeeded), Toast.LENGTH_LONG).show();
++                return;
++            }
++        } else if (kavenTestMode == KAVEN_MODE_PICTURE) {
++            if (kavenMediaForCurrentMode(PollAttachedMediaPack.INDEX_DESCRIPTION) == null
++                    || kavenMediaForCurrentMode(KAVEN_INDEX_VERSION_B) == null) {
++                Toast.makeText(getContext(), getString(R.string.KavenPollPicturesNeeded), Toast.LENGTH_LONG).show();
++                return;
++            }
++        } else if (kavenTestMode == KAVEN_MODE_VIDEO) {
++            if (kavenMediaForCurrentMode(PollAttachedMediaPack.INDEX_DESCRIPTION) == null
++                    || kavenMediaForCurrentMode(KAVEN_INDEX_VERSION_B) == null) {
++                Toast.makeText(getContext(), getString(R.string.KavenPollVideosNeeded), Toast.LENGTH_LONG).show();
++                return;
++            }
++        }
++        for (int q = 0; q < kavenExtraQuestions.size(); q++) {
++            if (!kavenIsExtraQuestionValid(kavenExtraQuestions.get(q))) {
++                Toast.makeText(getContext(), formatString(R.string.KavenPollExtraQuestionNeeded, q + 2), Toast.LENGTH_LONG).show();
++                return;
++            }
++        }
++
++        final PollAttachedMedia mediaA = kavenMediaForCurrentMode(PollAttachedMediaPack.INDEX_DESCRIPTION);
++        final PollAttachedMedia mediaB = kavenMediaForCurrentMode(KAVEN_INDEX_VERSION_B);
++        final PollAttachedMedia mediaN = kavenMediaForCurrentMode(KAVEN_INDEX_VERSION_NEUTRAL);
++        final boolean hasNeutral = kavenTestMode != KAVEN_MODE_WORDING && mediaN != null;
++
++        final ArrayList<KavenPollPreviewSheet.PreviewQuestion> previewQuestions = new ArrayList<>();
++        final CharSequence q1B = kavenTestMode == KAVEN_MODE_WORDING ? getFixedString(kavenVersionBQuestion) : q1Text;
++        previewQuestions.add(new KavenPollPreviewSheet.PreviewQuestion(q1Text, q1B, q1Text, q1Answers, mediaA, mediaB, mediaN));
++        for (int q = 0; q < kavenExtraQuestions.size(); q++) {
++            final KavenExtraQuestion eq = kavenExtraQuestions.get(q);
++            final ArrayList<CharSequence> eqAnswers = new ArrayList<>();
++            for (int a = 0; a < eq.answers.size(); a++) {
++                final CharSequence ans = getFixedString(eq.answers.get(a));
++                if (!TextUtils.isEmpty(ans)) {
++                    eqAnswers.add(ans);
++                }
++            }
++            final CharSequence eqText = getFixedString(eq.question);
++            previewQuestions.add(new KavenPollPreviewSheet.PreviewQuestion(eqText, eqText, eqText, eqAnswers, null, null, null));
++        }
++
++        final TLRPC.Chat chat = parentAlert.baseFragment instanceof ChatActivity ? ((ChatActivity) parentAlert.baseFragment).getCurrentChat() : null;
++        final String channelTitle = chat != null ? chat.title : "Kaven";
++        String durationLabel = null;
++        if (pollLimitDuration > 0) {
++            final int hours = pollLimitDuration / 3600;
++            durationLabel = hours >= 24 ? (hours / 24) + "d" : hours + "h";
++        } else if (pollLimitDeadline > 0) {
++            durationLabel = LocaleController.formatDateTime(pollLimitDeadline, true);
++        }
++        final KavenPollPreviewSheet.PreviewData previewData = new KavenPollPreviewSheet.PreviewData(
++            channelTitle,
++            kavenTestMode,
++            hasNeutral,
++            multipleChoise,
++            (pollLimitDuration != 0 || pollLimitDeadline != 0) && hideResults,
++            durationLabel,
++            previewQuestions
++        );
++        hideKeyboard(this);
++        new KavenPollPreviewSheet(getContext(), resourcesProvider, previewData, this::onPollDoneButtonClick).show();
++    }
++
++    private KavenExtraRow kavenExtraRowAt(int position) {
++        if (kavenExtraStartRow < 0 || position < kavenExtraStartRow || position >= kavenExtraEndRow) {
++            return null;
++        }
++        return kavenExtraRows.get(position - kavenExtraStartRow);
++    }
++
++    private boolean kavenIsExtraQuestionValid(KavenExtraQuestion eq) {
++        if (eq == null) {
++            return false;
++        }
++        final CharSequence qText = getFixedString(eq.question);
++        if (TextUtils.isEmpty(qText) || qText.length() > MAX_QUESTION_LENGTH) {
++            return false;
++        }
++        int validAnswers = 0;
++        for (int i = 0; i < eq.answers.size(); i++) {
++            final CharSequence aText = getFixedString(eq.answers.get(i));
++            if (!TextUtils.isEmpty(aText)) {
++                if (aText.length() > MAX_ANSWER_LENGTH) {
++                    return false;
++                }
++                validAnswers++;
++            }
++        }
++        return validAnswers >= 2;
++    }
++
++    private static boolean kavenIsPicture(PollAttachedMedia media) {
++        return media instanceof PollAttachedMediaGallery && !((PollAttachedMediaGallery) media).sendingMediaInfo.isVideo;
++    }
++
++    private static boolean kavenIsVideo(PollAttachedMedia media) {
++        return media instanceof PollAttachedMediaGallery && ((PollAttachedMediaGallery) media).sendingMediaInfo.isVideo;
++    }
++
++    /** Returns the slot's media only when it matches the active Picture or Video mode. */
++    private PollAttachedMedia kavenMediaForCurrentMode(int index) {
++        final PollAttachedMedia media = attachedMedia.get(index);
++        if (kavenTestMode == KAVEN_MODE_PICTURE) {
++            return kavenIsPicture(media) ? media : null;
++        } else if (kavenTestMode == KAVEN_MODE_VIDEO) {
++            return kavenIsVideo(media) ? media : null;
++        }
++        return null;
++    }
++
++    private void kavenOpenMediaPicker(int index) {
++        if (kavenMediaForCurrentMode(index) != null) {
++            openEditOrReplaceMenu(index);
++        } else {
++            openAttachMenuForOptions(index);
++        }
++    }
++
++    private void kavenSetTestMode(int newMode) {
++        if (newMode == kavenTestMode || !kavenVersionsOn()) {
++            return;
++        }
++        kavenTestMode = newMode;
++        updateRows();
++        listView.setItemAnimator(null);
++        listAdapter.notifyDataSetChanged();
++        checkDoneButton();
++    }
++
++    private static PollAttachedMediaPack kavenPackWith(PollAttachedMedia questionMedia) {
++        final PollAttachedMediaPack pack = new PollAttachedMediaPack();
++        if (questionMedia != null) {
++            pack.set(PollAttachedMediaPack.INDEX_DESCRIPTION, questionMedia);
++        }
++        return pack;
++    }
++
++    /** Kaven A/B polls: a copy of the poll with another question, its answers tagged for that version. */
++    private TLRPC.TL_messageMediaPoll kavenCopyForVersion(TLRPC.TL_messageMediaPoll source, CharSequence question, String groupId, int questionIndex, char version, int versionCount) {
++        CharSequence questionText = getFixedString(question);
++        CharSequence[] questionCharSequence = new CharSequence[]{questionText};
++        ArrayList<TLRPC.MessageEntity> questionEntities = MediaDataController.getInstance(parentAlert.currentAccount).getEntities(questionCharSequence, true);
++        questionText = questionCharSequence[0];
++        if (questionEntities != null) {
++            for (int a = 0, N = questionEntities.size(); a < N; a++) {
++                TLRPC.MessageEntity entity = questionEntities.get(a);
++                if (entity.offset + entity.length > questionText.length()) {
++                    entity.length = questionText.length() - entity.offset;
++                }
++            }
++        }
++
++        TLRPC.TL_messageMediaPoll copy = new TLRPC.TL_messageMediaPoll();
++        copy.poll = new TLRPC.TL_poll();
++        copy.poll.flags = source.poll.flags;
++        copy.poll.multiple_choice = source.poll.multiple_choice;
++        copy.poll.quiz = source.poll.quiz;
++        copy.poll.public_voters = source.poll.public_voters;
++        copy.poll.open_answers = source.poll.open_answers;
++        copy.poll.revoting_disabled = source.poll.revoting_disabled;
++        copy.poll.shuffle_answers = source.poll.shuffle_answers;
++        copy.poll.subscribers_only = source.poll.subscribers_only;
++        copy.poll.countries_iso2.addAll(source.poll.countries_iso2);
++        copy.poll.creator = source.poll.creator;
++        copy.poll.hide_results_until_close = source.poll.hide_results_until_close;
++        copy.poll.close_period = source.poll.close_period;
++        copy.poll.close_date = source.poll.close_date;
++        copy.poll.question = new TLRPC.TL_textWithEntities();
++        copy.poll.question.text = questionText.toString();
++        copy.poll.question.entities = questionEntities;
++        for (int a = 0; a < source.poll.answers.size(); a++) {
++            TLRPC.PollAnswer sourceAnswer = source.poll.answers.get(a);
++            TLRPC.PollAnswer answer = new TLRPC.TL_pollAnswer();
++            answer.text = new TLRPC.TL_textWithEntities();
++            answer.text.text = sourceAnswer.text.text;
++            answer.text.entities = sourceAnswer.text.entities;
++            answer.option = KavenAbTag.encode(a, groupId, questionIndex, version, versionCount);
++            copy.poll.answers.add(answer);
++        }
++        copy.results = new TLRPC.TL_pollResults();
++        copy.results.flags = source.results.flags;
++        copy.results.solution = source.results.solution;
++        copy.results.solution_entities = source.results.solution_entities;
++        return copy;
++    }
++
++    /** Kaven A/B polls: builds a follow-up question (Q2..Q10) poll copying settings from Q1. */
++    private TLRPC.TL_messageMediaPoll kavenBuildExtraPoll(TLRPC.TL_messageMediaPoll source, KavenExtraQuestion eq, String groupId, int questionIndex, char version, int versionCount) {
++        CharSequence questionText = getFixedString(eq.question);
++        CharSequence[] questionCharSequence = new CharSequence[]{questionText};
++        ArrayList<TLRPC.MessageEntity> questionEntities = MediaDataController.getInstance(parentAlert.currentAccount).getEntities(questionCharSequence, true);
++        questionText = questionCharSequence[0];
++        if (questionEntities != null) {
++            for (int a = 0, N = questionEntities.size(); a < N; a++) {
++                TLRPC.MessageEntity entity = questionEntities.get(a);
++                if (entity.offset + entity.length > questionText.length()) {
++                    entity.length = questionText.length() - entity.offset;
++                }
++            }
++        }
++
++        TLRPC.TL_messageMediaPoll copy = new TLRPC.TL_messageMediaPoll();
++        copy.poll = new TLRPC.TL_poll();
++        copy.poll.flags = source.poll.flags;
++        copy.poll.multiple_choice = source.poll.multiple_choice;
++        copy.poll.quiz = false;
++        copy.poll.public_voters = source.poll.public_voters;
++        copy.poll.open_answers = source.poll.open_answers;
++        copy.poll.revoting_disabled = source.poll.revoting_disabled;
++        copy.poll.shuffle_answers = source.poll.shuffle_answers;
++        copy.poll.subscribers_only = source.poll.subscribers_only;
++        copy.poll.countries_iso2.addAll(source.poll.countries_iso2);
++        copy.poll.creator = source.poll.creator;
++        copy.poll.hide_results_until_close = source.poll.hide_results_until_close;
++        copy.poll.close_period = source.poll.close_period;
++        copy.poll.close_date = source.poll.close_date;
++        copy.poll.question = new TLRPC.TL_textWithEntities();
++        copy.poll.question.text = questionText.toString();
++        copy.poll.question.entities = questionEntities;
++        for (int a = 0; a < eq.answers.size(); a++) {
++            CharSequence ansText = getFixedString(eq.answers.get(a));
++            if (TextUtils.isEmpty(ansText)) {
++                continue;
++            }
++            CharSequence[] ansSeq = new CharSequence[]{ansText};
++            ArrayList<TLRPC.MessageEntity> ansEntities = MediaDataController.getInstance(parentAlert.currentAccount).getEntities(ansSeq, true);
++            ansText = ansSeq[0];
++            if (ansEntities != null) {
++                for (int b = 0, N = ansEntities.size(); b < N; b++) {
++                    TLRPC.MessageEntity entity = ansEntities.get(b);
++                    if (entity.offset + entity.length > ansText.length()) {
++                        entity.length = ansText.length() - entity.offset;
++                    }
++                }
++            }
++            TLRPC.PollAnswer answer = new TLRPC.TL_pollAnswer();
++            answer.text = new TLRPC.TL_textWithEntities();
++            answer.text.text = ansText.toString();
++            answer.text.entities = ansEntities;
++            answer.option = KavenAbTag.encode(copy.poll.answers.size(), groupId, questionIndex, version, versionCount);
++            copy.poll.answers.add(answer);
++        }
++        copy.results = new TLRPC.TL_pollResults();
++        return copy;
++    }
++
+     @Override
+     public int getCurrentItemTop() {
+         if (listView.getChildCount() <= 1) {
+@@ -1149,6 +1652,24 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+             allowNesterScroll = true;
+         }
+         parentAlert.setAllowNestedScroll(allowNesterScroll);
++        if (kavenVersionsOn()) {
++            if (kavenTestMode == KAVEN_MODE_WORDING) {
++                if (TextUtils.isEmpty(getFixedString(kavenVersionBQuestion)) || kavenVersionBQuestion.length() > MAX_QUESTION_LENGTH) {
++                    enabled = false;
++                }
++            } else {
++                if (kavenMediaForCurrentMode(PollAttachedMediaPack.INDEX_DESCRIPTION) == null
++                        || kavenMediaForCurrentMode(KAVEN_INDEX_VERSION_B) == null) {
++                    enabled = false;
++                }
++            }
++            for (int q = 0; q < kavenExtraQuestions.size(); q++) {
++                if (!kavenIsExtraQuestionValid(kavenExtraQuestions.get(q))) {
++                    enabled = false;
++                    break;
++                }
++            }
++        }
+         doneItemEnabled = enabled;
+         parentAlert.updateDoneItemEnabled();
+     }
+@@ -1180,22 +1701,59 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+         poll2vSubscribersOnlyRow.row = -1;
+         poll2vLimitByCountryRow.row = -1;
+         poll2vLimitByCountryListRow = -1;
++        kavenVersionsRow.row = -1;
++        kavenModeHeaderRow = -1;
++        kavenModePickerRow = -1;
++        kavenModeSpacerRow = -1;
++        kavenVersionARow = -1;
++        kavenVersionBRow = -1;
++        kavenVersionNeutralRow = -1;
++        kavenVersionsInfoRow = -1;
++        kavenExtraStartRow = -1;
++        kavenExtraEndRow = -1;
++        kavenAddQuestionRow = -1;
++        kavenPreviewRow = -1;
++        kavenExtraInfoRow = -1;
++        kavenExtraRows.clear();
++        kavenAnonymousInfoRow = -1;
+         allowAddingRow = -1;
+         allowMarkingRow = -1;
+         addAnswerRow = -1;
+         answerStartRow = -1;
+         settingsSectionRow = -1;
++        questionSectionRow = -1;
+         descriptionRow = -1;
+ 
++        TLRPC.Chat currentChat = !todo ? ((ChatActivity) parentAlert.baseFragment).getCurrentChat() : null;
++        final boolean isChannel = !todo && ChatObject.isChannel(currentChat) && !currentChat.megagroup;
++        final boolean kavenActive = isChannel && kavenVersionsRow.checked;
++
+         rowCount = 0;
+         paddingRow = rowCount++;
+ 
++        if (kavenActive) {
++            kavenModeHeaderRow = rowCount++;
++            kavenModePickerRow = rowCount++;
++            kavenModeSpacerRow = rowCount++;
++        }
++
+         questionHeaderRow = rowCount++;
+         questionRow = rowCount++;
+-        if (!todo) {
+-            descriptionRow = rowCount++;
++        if (kavenActive) {
++            if (kavenTestMode == KAVEN_MODE_WORDING) {
++                kavenVersionBRow = rowCount++;
++            } else {
++                kavenVersionARow = rowCount++;
++                kavenVersionBRow = rowCount++;
++                kavenVersionNeutralRow = rowCount++;
++            }
++            kavenVersionsInfoRow = rowCount++;
++        } else {
++            if (!todo) {
++                descriptionRow = rowCount++;
++            }
++            questionSectionRow = rowCount++;
+         }
+-        questionSectionRow = rowCount++;
+         answerHeaderRow = rowCount++;
+         if (answersCount != 0) {
+             answerStartRow = rowCount;
+@@ -1205,6 +1763,34 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+             addAnswerRow = rowCount++;
+         }
+         answerSectionRow = rowCount++;
++        if (kavenActive) {
++            if (!kavenExtraQuestions.isEmpty()) {
++                kavenExtraStartRow = rowCount;
++                for (int q = 0; q < kavenExtraQuestions.size(); q++) {
++                    final KavenExtraQuestion eq = kavenExtraQuestions.get(q);
++                    kavenExtraRows.add(new KavenExtraRow(q, KavenExtraRow.HEADER, -1));
++                    rowCount++;
++                    kavenExtraRows.add(new KavenExtraRow(q, KavenExtraRow.QUESTION, -1));
++                    rowCount++;
++                    for (int a = 0; a < eq.answers.size(); a++) {
++                        kavenExtraRows.add(new KavenExtraRow(q, KavenExtraRow.ANSWER, a));
++                        rowCount++;
++                    }
++                    if (eq.answers.size() < KAVEN_MAX_EXTRA_ANSWERS) {
++                        kavenExtraRows.add(new KavenExtraRow(q, KavenExtraRow.ADD_ANSWER, -1));
++                        rowCount++;
++                    }
++                    kavenExtraRows.add(new KavenExtraRow(q, KavenExtraRow.SPACER, -1));
++                    rowCount++;
++                }
++                kavenExtraEndRow = rowCount;
++            }
++            if (kavenExtraQuestions.size() < KAVEN_MAX_EXTRA_QUESTIONS) {
++                kavenAddQuestionRow = rowCount++;
++            }
++            kavenPreviewRow = rowCount++;
++            kavenExtraInfoRow = rowCount++;
++        }
+         settingsHeaderRow = rowCount++;
+         if (todo) {
+             allowMarkingRow = rowCount++;
+@@ -1212,8 +1798,9 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+                 allowAddingRow = rowCount++;
+             }
+         } else {
+-            TLRPC.Chat chat = ((ChatActivity) parentAlert.baseFragment).getCurrentChat();
+-            final boolean isChannel = ChatObject.isChannel(chat) && !chat.megagroup;
++            if (isChannel) {
++                kavenVersionsRow.row = rowCount++;
++            }
+             if (!isChannel) {
+                 poll2vAnonymousRow = rowCount++;
+             } else {
+@@ -1311,6 +1898,8 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+         boolean allowDiscard = TextUtils.isEmpty(getFixedString(questionString))
+             && TextUtils.isEmpty(getFixedString(descriptionString))
+             && TextUtils.isEmpty(getFixedString(solutionString))
++            && TextUtils.isEmpty(getFixedString(kavenVersionBQuestion))
++            && kavenExtraQuestions.isEmpty()
+             && attachedMedia.medias.size() == 0;
+ 
+         if (allowDiscard) {
+@@ -1930,6 +2519,12 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+         private static final int VIEW_TYPE_INPUT_QUESTION = 4;
+         private static final int VIEW_TYPE_INPUT_DESCRIPTION = 11;
+         private static final int VIEW_TYPE_CHECK_V2 = 10;
++        private static final int VIEW_TYPE_KAVEN_VERSION_INPUT = 20;
++        private static final int VIEW_TYPE_KAVEN_MODE_PICKER = 21;
++        private static final int VIEW_TYPE_KAVEN_MEDIA_ROW = 22;
++        private static final int VIEW_TYPE_KAVEN_ANON_INFO = 23;
++        private static final int VIEW_TYPE_KAVEN_EXTRA_HEADER = 24;
++        private static final int VIEW_TYPE_KAVEN_EXTRA_EDIT = 25;
+ 
+         private final Context mContext;
+ 
+@@ -1947,9 +2542,16 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+             switch (holder.getItemViewType()) {
+                 case VIEW_TYPE_HEADER: {
+                     HeaderCell cell = (HeaderCell) holder.itemView;
+-                    if (position == questionHeaderRow) {
+-                        cell.getTextView().setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+-                        cell.setText(getString(todo ? R.string.TodoTitle : R.string.PollQuestion2));
++                    if (position == kavenModeHeaderRow) {
++                        cell.getTextView().setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
++                        cell.setText(getString(R.string.KavenPollVersions));
++                    } else if (position == questionHeaderRow) {
++                        cell.getTextView().setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
++                        if (kavenVersionsOn()) {
++                            cell.setText(getString(kavenTestMode == KAVEN_MODE_WORDING ? R.string.KavenPollQuestionHeaderWording : R.string.KavenPollQuestionHeaderShared));
++                        } else {
++                            cell.setText(getString(todo ? R.string.TodoTitle : R.string.PollQuestion2));
++                        }
+                     } else if (position == solutionRowHeader) {
+                         cell.getTextView().setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+                         cell.setText(getString(R.string.AddAnExplanationHeader));
+@@ -1979,12 +2581,18 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+                     } else if (position == settingsSectionRow) {
+                         cell.setFixedSize(12);
+                         cell.setText(null);
++                    } else if (position == kavenVersionsInfoRow || position == kavenExtraInfoRow) {
++                        cell.setFixedSize(12);
++                        cell.setText(null);
++                    } else if (kavenExtraRowAt(position) != null && kavenExtraRowAt(position).kind == KavenExtraRow.SPACER) {
++                        cell.setFixedSize(12);
++                        cell.setText(null);
++                    } else if (position == poll2vLimitDurationHideResultsRowInfo) {
++                        cell.setText(getString(R.string.PollV2HideResultsInfo));
+                     } else if (maxAnswersCount - answersCount <= 0) {
+                         cell.setText(getString(todo ? R.string.TodoAddTaskInfoMax : R.string.AddAnOptionInfoMax));
+                     } else if (todo) {
+                         cell.setText(LocaleController.formatPluralStringComma("TodoNewTaskInfo", maxAnswersCount - answersCount));
+-                    } else if (position == poll2vLimitDurationHideResultsRowInfo) {
+-                        cell.setText(getString(R.string.PollV2HideResultsInfo));
+                     } else {
+                         cell.setText(LocaleController.formatString(R.string.AddAnOptionInfo, LocaleController.formatPluralString("Option", maxAnswersCount - answersCount)));
+                     }
+@@ -1996,6 +2604,11 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+                         checkAllowedCountriesList(textCell, false);
+                     } else if (position == poll2vLimitDurationTimeRow) {
+                         checkDurationInfoRow(textCell, false);
++                    } else if (position == kavenPreviewRow) {
++                        textCell.setColors(Theme.key_telegram_color_text, Theme.key_telegram_color_text);
++                        textCell.setTextAndIcon(getString(R.string.KavenPollPreviewVersions), R.drawable.filled_poll_view_24, false);
++                        textCell.imageLeft = 20;
++                        textCell.offsetFromImage = 58;
+                     } else {
+                         textCell.setColors(-1, Theme.key_telegram_color_text);
+                         Drawable drawable1 = mContext.getResources().getDrawable(R.drawable.poll_add_circle);
+@@ -2005,7 +2618,19 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+                         addOptionCircleDrawable = drawable1;
+                         addOptionPlusDrawable = drawable2;
+                         CombinedDrawable combinedDrawable = new CombinedDrawable(drawable1, drawable2);
+-                        textCell.setTextAndIcon(getString(todo ? R.string.TodoNewTask : R.string.AddAnOption), combinedDrawable, false);
++                        final String label;
++                        final boolean divider;
++                        if (position == kavenAddQuestionRow) {
++                            label = getString(R.string.KavenPollAddQuestion);
++                            divider = kavenPreviewRow >= 0;
++                        } else if (kavenExtraRowAt(position) != null) {
++                            label = getString(R.string.AddAnOption);
++                            divider = false;
++                        } else {
++                            label = getString(todo ? R.string.TodoNewTask : R.string.AddAnOption);
++                            divider = false;
++                        }
++                        textCell.setTextAndIcon(label, combinedDrawable, divider);
+                         textCell.imageLeft = 20;
+                         textCell.offsetFromImage = 58;
+                     }
+@@ -2081,6 +2706,13 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+                             getString(R.string.PollV2RestrictToSubscribersInfo),
+                             IconBackgroundColors.BLUE_DEEP, R.drawable.msg_folders_groups,
+                             poll2vSubscribersOnlyRow.checked);
++                    } else if (position == kavenVersionsRow.row) {
++                        cell.setTextAndValueAndIconAndCheck(
++                            getString(R.string.KavenPollVersions),
++                            getString(R.string.KavenPollVersionsInfo),
++                            IconBackgroundColors.CYAN, R.drawable.msg_stats,
++                            kavenVersionsRow.checked);
++                        cell.setDivider(kavenVersionsRow.checked);
+                     } else if (position == poll2vLimitDurationRow) {
+                         cell.setTextAndValueAndIconAndCheck(
+                             getString(R.string.PollV2LimitDuration),
+@@ -2099,6 +2731,142 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+                     }
+                     break;
+                 }
++                case VIEW_TYPE_KAVEN_MODE_PICKER: {
++                    KavenModePickerCell cell = (KavenModePickerCell) holder.itemView;
++                    cell.setSelectedMode(kavenTestMode);
++                    break;
++                }
++                case VIEW_TYPE_KAVEN_MEDIA_ROW: {
++                    KavenMediaRowCell cell = (KavenMediaRowCell) holder.itemView;
++                    final boolean isVideo = kavenTestMode == KAVEN_MODE_VIDEO;
++                    final int mediaIndex;
++                    final String title;
++                    final String badgeLetter;
++                    final int badgeColor;
++                    final boolean optional;
++                    if (position == kavenVersionARow) {
++                        mediaIndex = PollAttachedMediaPack.INDEX_DESCRIPTION;
++                        title = getString(isVideo ? R.string.KavenPollVersionAVideo : R.string.KavenPollVersionAPicture);
++                        badgeLetter = "A";
++                        badgeColor = 0xFF3390EC;
++                        optional = false;
++                    } else if (position == kavenVersionBRow) {
++                        mediaIndex = KAVEN_INDEX_VERSION_B;
++                        title = getString(isVideo ? R.string.KavenPollVersionBVideo : R.string.KavenPollVersionBPicture);
++                        badgeLetter = "B";
++                        badgeColor = 0xFF34C759;
++                        optional = false;
++                    } else {
++                        mediaIndex = KAVEN_INDEX_VERSION_NEUTRAL;
++                        title = getString(isVideo ? R.string.KavenPollNeutralVideo : R.string.KavenPollNeutralPicture);
++                        badgeLetter = "N";
++                        badgeColor = 0xFF8E8E93;
++                        optional = true;
++                    }
++                    final PollAttachedMedia media = kavenMediaForCurrentMode(mediaIndex);
++                    final String subtitle;
++                    if (media != null) {
++                        subtitle = null;
++                    } else if (optional) {
++                        subtitle = getString(isVideo ? R.string.KavenPollPickVideoOptional : R.string.KavenPollPickPictureOptional);
++                    } else {
++                        subtitle = getString(isVideo ? R.string.KavenPollPickVideo : R.string.KavenPollPickPicture);
++                    }
++                    cell.setData(badgeLetter, badgeColor, title, subtitle, media, position != kavenVersionNeutralRow);
++                    break;
++                }
++                case VIEW_TYPE_INPUT_QUESTION: {
++                    PollEditTextCell textCell = (PollEditTextCell) holder.itemView;
++                    textCell.setTag(1);
++                    String qHint = (kavenVersionsOn() && kavenTestMode == KAVEN_MODE_WORDING)
++                        ? getString(R.string.KavenPollVersionAWordingHint)
++                        : getString(todo ? R.string.TodoTitlePlaceholder : R.string.QuestionHint);
++                    textCell.setTextAndHint(questionString != null ? questionString : "", qHint, true);
++                    textCell.setTag(null);
++                    setTextLeft(holder.itemView, position);
++                    break;
++                }
++                case VIEW_TYPE_KAVEN_VERSION_INPUT: {
++                    PollEditTextCell textCell = (PollEditTextCell) holder.itemView;
++                    textCell.setTag(1);
++                    textCell.setTextAndHint(kavenVersionBQuestion != null ? kavenVersionBQuestion : "", getString(R.string.KavenPollVersionBWordingHint), false);
++                    textCell.setTag(null);
++                    break;
++                }
++                case VIEW_TYPE_KAVEN_ANON_INFO: {
++                    PollCreateCheckCell cell = (PollCreateCheckCell) holder.itemView;
++                    cell.setTextAndValueAndIconAndCheck(
++                        getString(R.string.KavenPollAnonymousTitle),
++                        getString(R.string.KavenPollAnonymousInfo),
++                        IconBackgroundColors.BLUE, R.drawable.filled_poll_view_24,
++                        false);
++                    cell.getCheckBox().setVisibility(View.GONE);
++                    cell.setDivider(false);
++                    break;
++                }
++                case VIEW_TYPE_KAVEN_EXTRA_HEADER: {
++                    KavenExtraHeaderCell cell = (KavenExtraHeaderCell) holder.itemView;
++                    final KavenExtraRow extraRow = kavenExtraRowAt(position);
++                    if (extraRow != null && extraRow.questionIndex < kavenExtraQuestions.size()) {
++                        final int qIdx = extraRow.questionIndex;
++                        cell.setData(formatString(R.string.KavenPollQuestionHeader, qIdx + 2), () -> {
++                            if (qIdx >= 0 && qIdx < kavenExtraQuestions.size()) {
++                                kavenExtraQuestions.remove(qIdx);
++                                updateRows();
++                                listAdapter.notifyDataSetChanged();
++                                checkDoneButton();
++                            }
++                        });
++                    }
++                    break;
++                }
++                case VIEW_TYPE_KAVEN_EXTRA_EDIT: {
++                    KavenExtraEditCell cell = (KavenExtraEditCell) holder.itemView;
++                    final KavenExtraRow extraRow = kavenExtraRowAt(position);
++                    if (extraRow != null && extraRow.questionIndex < kavenExtraQuestions.size()) {
++                        final KavenExtraQuestion eq = kavenExtraQuestions.get(extraRow.questionIndex);
++                        if (extraRow.kind == KavenExtraRow.QUESTION) {
++                            cell.setBind(
++                                eq.question,
++                                getString(R.string.KavenPollFollowUpHint),
++                                MAX_QUESTION_LENGTH,
++                                false,
++                                true,
++                                text -> {
++                                    eq.question = text;
++                                    checkDoneButton();
++                                },
++                                null
++                            );
++                        } else if (extraRow.kind == KavenExtraRow.ANSWER && extraRow.answerIndex >= 0 && extraRow.answerIndex < eq.answers.size()) {
++                            final int aIdx = extraRow.answerIndex;
++                            final boolean showDelete = eq.answers.size() > 2;
++                            final boolean needDivider = aIdx < eq.answers.size() - 1 || eq.answers.size() < KAVEN_MAX_EXTRA_ANSWERS;
++                            cell.setBind(
++                                eq.answers.get(aIdx),
++                                formatString(R.string.KavenPollExtraOptionHint, aIdx + 1),
++                                MAX_ANSWER_LENGTH,
++                                showDelete,
++                                needDivider,
++                                text -> {
++                                    if (aIdx < eq.answers.size()) {
++                                        eq.answers.set(aIdx, text);
++                                        checkDoneButton();
++                                    }
++                                },
++                                () -> {
++                                    if (aIdx >= 0 && aIdx < eq.answers.size() && eq.answers.size() > 2) {
++                                        eq.answers.remove(aIdx);
++                                        updateRows();
++                                        listAdapter.notifyDataSetChanged();
++                                        checkDoneButton();
++                                    }
++                                }
++                            );
++                        }
++                    }
++                    break;
++                }
+             }
+         }
+ 
+@@ -2108,7 +2876,10 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+             if (viewType == VIEW_TYPE_INPUT_QUESTION) {
+                 PollEditTextCell textCell = (PollEditTextCell) holder.itemView;
+                 textCell.setTag(1);
+-                textCell.setTextAndHint(questionString != null ? questionString : "", getString(todo ? R.string.TodoTitlePlaceholder : R.string.QuestionHint), true);
++                String qHint = (kavenVersionsOn() && kavenTestMode == KAVEN_MODE_WORDING)
++                    ? getString(R.string.KavenPollVersionAWordingHint)
++                    : getString(todo ? R.string.TodoTitlePlaceholder : R.string.QuestionHint);
++                textCell.setTextAndHint(questionString != null ? questionString : "", qHint, true);
+                 textCell.setTag(null);
+                 setTextLeft(holder.itemView, holder.getAdapterPosition());
+             } else if (viewType == VIEW_TYPE_INPUT_DESCRIPTION) {
+@@ -2136,6 +2907,11 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+                     textCell.attachView.setAttachedMedia(attachedMedia.get(index), false);
+                 }
+                 setTextLeft(holder.itemView, position);
++            } else if (viewType == VIEW_TYPE_KAVEN_VERSION_INPUT) {
++                PollEditTextCell textCell = (PollEditTextCell) holder.itemView;
++                textCell.setTag(1);
++                textCell.setTextAndHint(kavenVersionBQuestion != null ? kavenVersionBQuestion : "", getString(R.string.KavenPollVersionBWordingHint), false);
++                textCell.setTag(null);
+             } else if (viewType == 7) {
+                 PollEditTextCell textCell = (PollEditTextCell) holder.itemView;
+                 textCell.setTag(1);
+@@ -2150,7 +2926,7 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+ 
+         @Override
+         public void onViewDetachedFromWindow(RecyclerView.ViewHolder holder) {
+-            if (holder.getItemViewType() == VIEW_TYPE_INPUT_QUESTION || holder.getItemViewType() == VIEW_TYPE_INPUT_DESCRIPTION || holder.getItemViewType() == 5) {
++            if (holder.getItemViewType() == VIEW_TYPE_INPUT_QUESTION || holder.getItemViewType() == VIEW_TYPE_INPUT_DESCRIPTION || holder.getItemViewType() == 5 || holder.getItemViewType() == VIEW_TYPE_KAVEN_VERSION_INPUT) {
+                 PollEditTextCell editTextCell = (PollEditTextCell) holder.itemView;
+                 EditTextBoldCursor editText = editTextCell.getTextView();
+                 if (editText.isFocused()) {
+@@ -2170,14 +2946,20 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+         @Override
+         public boolean isEnabled(RecyclerView.ViewHolder holder) {
+             int position = holder.getAdapterPosition();
++            final KavenExtraRow extraRow = kavenExtraRowAt(position);
+             return position == addAnswerRow
++                || position == kavenAddQuestionRow
++                || position == kavenPreviewRow
++                || (extraRow != null && extraRow.kind == KavenExtraRow.ADD_ANSWER)
+                 || position == poll2vQuizRow
+                 || position == poll2vAnonymousRow || position == poll2vMultipleRow
+                 || position == poll2vAllowAddingRow || position == poll2vLimitDurationRow
+                 || position == poll2vAllowRevotingRow || position == poll2vShuffleRow
+                 || position == poll2vLimitDurationTimeRow || position == poll2vLimitDurationHideResultsRow
+                 || position == poll2vLimitByCountryRow.row || position == poll2vSubscribersOnlyRow.row
+-                || position == poll2vLimitByCountryListRow;
++                || position == poll2vLimitByCountryListRow || position == kavenVersionsRow.row
++                || position == kavenVersionARow || (position == kavenVersionBRow && kavenTestMode != KAVEN_MODE_WORDING)
++                || position == kavenVersionNeutralRow;
+         }
+ 
+         @Override
+@@ -2312,6 +3094,62 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+                     view = cell;
+                     break;
+                 }
++                case VIEW_TYPE_KAVEN_VERSION_INPUT: {
++                    PollEditTextCell cell = new PollEditTextCell(mContext, false, PollEditTextCell.TYPE_DEFAULT, null, resourcesProvider) {
++                        @Override
++                        protected void onFieldTouchUp(EditTextBoldCursor editText) {
++                            parentAlert.makeFocusable(editText, true);
++                        }
++                    };
++                    cell.createErrorTextView();
++                    cell.setIconsColor(Theme.key_pollCreateIcons);
++                    cell.addTextWatcher(new TextWatcher() {
++                        @Override
++                        public void beforeTextChanged(CharSequence s, int start, int count, int after) {
++
++                        }
++
++                        @Override
++                        public void onTextChanged(CharSequence s, int start, int before, int count) {
++
++                        }
++
++                        @Override
++                        public void afterTextChanged(Editable s) {
++                            if (cell.getTag() != null) {
++                                return;
++                            }
++                            if (listView.getChildAdapterPosition(cell) == kavenVersionBRow) {
++                                kavenVersionBQuestion = s;
++                            }
++                            checkDoneButton();
++                        }
++                    });
++                    view = cell;
++                    break;
++                }
++                case VIEW_TYPE_KAVEN_MODE_PICKER: {
++                    view = new KavenModePickerCell(mContext);
++                    break;
++                }
++                case VIEW_TYPE_KAVEN_MEDIA_ROW: {
++                    view = new KavenMediaRowCell(mContext);
++                    break;
++                }
++                case VIEW_TYPE_KAVEN_ANON_INFO: {
++                    PollCreateCheckCell cell = new PollCreateCheckCell(mContext, resourcesProvider);
++                    cell.getCheckBox().setVisibility(View.GONE);
++                    view = cell;
++                    break;
++                }
++                case VIEW_TYPE_KAVEN_EXTRA_HEADER: {
++                    view = new KavenExtraHeaderCell(mContext);
++                    break;
++                }
++                case VIEW_TYPE_KAVEN_EXTRA_EDIT: {
++                    view = new KavenExtraEditCell(mContext);
++                    break;
++                }
+                 case 6:
+                     view = new TextCheckCell(mContext, resourcesProvider);
+                     break;
+@@ -2636,18 +3474,39 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+ 
+         @Override
+         public int getItemViewType(int position) {
++            final KavenExtraRow extraRow = kavenExtraRowAt(position);
++            if (extraRow != null) {
++                if (extraRow.kind == KavenExtraRow.HEADER) {
++                    return VIEW_TYPE_KAVEN_EXTRA_HEADER;
++                } else if (extraRow.kind == KavenExtraRow.QUESTION || extraRow.kind == KavenExtraRow.ANSWER) {
++                    return VIEW_TYPE_KAVEN_EXTRA_EDIT;
++                } else if (extraRow.kind == KavenExtraRow.ADD_ANSWER) {
++                    return 3;
++                } else {
++                    return 2;
++                }
++            }
+             if (position == poll2vAnonymousRow || position == poll2vMultipleRow || position == poll2vQuizRow ||
+                     position == poll2vAllowAddingRow || position == poll2vAllowRevotingRow ||
+                     position == poll2vShuffleRow || position == poll2vLimitDurationRow ||
+-                    position == poll2vSubscribersOnlyRow.row || position == poll2vLimitByCountryRow.row) {
++                    position == poll2vSubscribersOnlyRow.row || position == poll2vLimitByCountryRow.row ||
++                    position == kavenVersionsRow.row) {
+                 return VIEW_TYPE_CHECK_V2;
+-            } else if (position == questionHeaderRow || position == answerHeaderRow || position == settingsHeaderRow || position == solutionRowHeader) {
++            } else if (position == kavenModePickerRow) {
++                return VIEW_TYPE_KAVEN_MODE_PICKER;
++            } else if (position == kavenVersionARow || position == kavenVersionNeutralRow || (position == kavenVersionBRow && kavenTestMode != KAVEN_MODE_WORDING)) {
++                return VIEW_TYPE_KAVEN_MEDIA_ROW;
++            } else if (position == kavenVersionBRow) {
++                return VIEW_TYPE_KAVEN_VERSION_INPUT;
++            } else if (position == kavenAnonymousInfoRow) {
++                return VIEW_TYPE_KAVEN_ANON_INFO;
++            } else if (position == kavenModeHeaderRow || position == questionHeaderRow || position == answerHeaderRow || position == settingsHeaderRow || position == solutionRowHeader) {
+                 return VIEW_TYPE_HEADER;
+-            } else if (position == questionSectionRow) {
++            } else if (position == questionSectionRow || position == kavenModeSpacerRow) {
+                 return 1;
+-            } else if (position == answerSectionRow || position == settingsSectionRow || position == solutionInfoRow || position == poll2vLimitDurationHideResultsRowInfo) {
++            } else if (position == answerSectionRow || position == settingsSectionRow || position == solutionInfoRow || position == poll2vLimitDurationHideResultsRowInfo || position == kavenVersionsInfoRow || position == kavenExtraInfoRow) {
+                 return 2;
+-            } else if (position == addAnswerRow || position == poll2vLimitDurationTimeRow || position == poll2vLimitByCountryListRow) {
++            } else if (position == addAnswerRow || position == kavenAddQuestionRow || position == kavenPreviewRow || position == poll2vLimitDurationTimeRow || position == poll2vLimitByCountryListRow) {
+                 return 3;
+             } else if (position == questionRow) {
+                 return VIEW_TYPE_INPUT_QUESTION;
+@@ -3015,7 +3874,10 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+     private void openAttachMenuForOptions(int index) {
+         currentAttachAlertIndex = index;
+ 
+-        currentAttachAlert = openPollAttachMenu(parentAlert.baseFragment, getStartLayoutForMedia(attachedMedia.get(index)), getAllowedLayoutsForIndex(index), media -> {
++        final int allowedLayouts = (index == PollAttachedMediaPack.INDEX_DESCRIPTION && kavenVersionsOn() && kavenTestMode != KAVEN_MODE_WORDING)
++            ? (1 << ChatAttachAlert.LAYOUT_TYPE_PHOTO)
++            : getAllowedLayoutsForIndex(index);
++        currentAttachAlert = openPollAttachMenu(parentAlert.baseFragment, getStartLayoutForMedia(attachedMedia.get(index)), allowedLayouts, media -> {
+             setAttachedMedia(index, media);
+         }, () -> {
+             currentAttachAlertIndex = PollAttachedMediaPack.INDEX_NONE;
+@@ -3073,6 +3935,9 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+     }
+ 
+     public static int getAllowedLayoutsForIndex(int index) {
++        if (index == KAVEN_INDEX_VERSION_B || index == KAVEN_INDEX_VERSION_NEUTRAL) {
++            return 1 << ChatAttachAlert.LAYOUT_TYPE_PHOTO;
++        }
+         if (index == PollAttachedMediaPack.INDEX_DESCRIPTION || index == PollAttachedMediaPack.INDEX_EXPLANATION) {
+             return (1 << ChatAttachAlert.LAYOUT_TYPE_PHOTO)
+                 | (1 << ChatAttachAlert.LAYOUT_TYPE_MUSIC)
+@@ -3103,6 +3968,10 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+             return descriptionRow;
+         } else if (index == PollAttachedMediaPack.INDEX_EXPLANATION) {
+             return solutionRow;
++        } else if (index == KAVEN_INDEX_VERSION_B) {
++            return kavenVersionBRow;
++        } else if (index == KAVEN_INDEX_VERSION_NEUTRAL) {
++            return kavenVersionNeutralRow;
+         } else if (answerStartRow >= 0 && index >= 0 && index < answersCount) {
+             return answerStartRow + index;
+         }
+@@ -3110,6 +3979,17 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+     }
+ 
+     private void setAttachedMedia(int index, PollAttachedMedia media) {
++        if (media != null && kavenVersionsOn()
++                && (index == PollAttachedMediaPack.INDEX_DESCRIPTION || index == KAVEN_INDEX_VERSION_B || index == KAVEN_INDEX_VERSION_NEUTRAL)) {
++            if (kavenTestMode == KAVEN_MODE_PICTURE && !kavenIsPicture(media)) {
++                Toast.makeText(getContext(), getString(R.string.KavenPollPickPictureError), Toast.LENGTH_LONG).show();
++                return;
++            }
++            if (kavenTestMode == KAVEN_MODE_VIDEO && !kavenIsVideo(media)) {
++                Toast.makeText(getContext(), getString(R.string.KavenPollPickVideoError), Toast.LENGTH_LONG).show();
++                return;
++            }
++        }
+         if (media != null) {
+             attachedMedia.set(index, media);
+         } else {
+@@ -3126,6 +4006,9 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+                 listAdapter.notifyItemChanged(position);
+             }
+         }
++        if (index == PollAttachedMediaPack.INDEX_DESCRIPTION && kavenVersionARow >= 0) {
++            listAdapter.notifyItemChanged(kavenVersionARow);
++        }
+ 
+         if (media instanceof PollAttachedMediaLink) {
+             webPageLoader.get(((PollAttachedMediaLink) media).url, (res, err) -> {
+@@ -3170,6 +4053,281 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
+         }
+     }
+ 
++    /** Kaven A/B polls: 3-way selector (Wording / Picture / Video) at the top of the New Poll sheet. */
++    private class KavenModePickerCell extends LinearLayout {
++        private final LinearLayout track;
++        private final TextView[] tabs = new TextView[3];
++        private int selectedMode = -1;
++
++        public KavenModePickerCell(Context context) {
++            super(context);
++            setOrientation(LinearLayout.VERTICAL);
++            setPadding(dp(16), dp(4), dp(16), dp(14));
++
++            track = new LinearLayout(context);
++            track.setOrientation(LinearLayout.HORIZONTAL);
++            track.setPadding(dp(3), dp(3), dp(3), dp(3));
++            addView(track, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 38));
++
++            final int[] titles = new int[] {
++                R.string.KavenPollModeWording,
++                R.string.KavenPollModePicture,
++                R.string.KavenPollModeVideo
++            };
++            for (int i = 0; i < 3; i++) {
++                final int mode = i;
++                TextView tab = new TextView(context);
++                tab.setText(getString(titles[i]));
++                tab.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
++                tab.setGravity(Gravity.CENTER);
++                tab.setSingleLine(true);
++                tab.setEllipsize(TextUtils.TruncateAt.END);
++                tab.setOnClickListener(v -> {
++                    v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
++                    setSelectedMode(mode);
++                    kavenSetTestMode(mode);
++                });
++                tabs[i] = tab;
++            }
++            for (int k = 0; k < 3; k++) {
++                int idx = LocaleController.isRTL ? (2 - k) : k;
++                track.addView(tabs[idx], LayoutHelper.createLinear(0, LayoutHelper.MATCH_PARENT, 1f));
++            }
++
++            setSelectedMode(kavenTestMode);
++        }
++
++        public void setSelectedMode(int mode) {
++            selectedMode = mode;
++            track.setBackground(Theme.createRoundRectDrawable(dp(10), Theme.multAlpha(getThemedColor(Theme.key_windowBackgroundWhiteBlackText), 0.06f)));
++            final int activeBg = getThemedColor(Theme.key_featuredStickers_addButton);
++            final int activeText = getThemedColor(Theme.key_featuredStickers_buttonText);
++            final int inactiveText = getThemedColor(Theme.key_windowBackgroundWhiteGrayText2);
++            for (int i = 0; i < tabs.length; i++) {
++                final boolean selected = i == selectedMode;
++                tabs[i].setBackground(selected ? Theme.createRoundRectDrawable(dp(8), activeBg) : null);
++                tabs[i].setTextColor(selected ? activeText : inactiveText);
++                tabs[i].setTypeface(selected ? AndroidUtilities.bold() : Typeface.DEFAULT);
++            }
++        }
++    }
++
++    /** Kaven A/B polls: media picker row with colored A/B/N badge for Picture/Video mode. */
++    private class KavenMediaRowCell extends FrameLayout {
++        private final TextView badgeView;
++        private final TextView titleView;
++        private final TextView subtitleView;
++        private final PollAttachButton attachButton;
++        private boolean divider;
++
++        public KavenMediaRowCell(Context context) {
++            super(context);
++            setMinimumHeight(dp(64));
++
++            badgeView = new TextView(context);
++            badgeView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
++            badgeView.setTypeface(AndroidUtilities.bold());
++            badgeView.setTextColor(0xFFFFFFFF);
++            badgeView.setGravity(Gravity.CENTER);
++            addView(badgeView, LayoutHelper.createFrame(28, 28,
++                (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL,
++                18, 0, 18, 0));
++
++            titleView = new TextView(context);
++            ThemeBind.textColor(titleView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
++            titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
++            titleView.setTypeface(AndroidUtilities.bold());
++            titleView.setSingleLine(true);
++            titleView.setEllipsize(TextUtils.TruncateAt.END);
++            titleView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
++            addView(titleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
++                (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP,
++                LocaleController.isRTL ? 74 : 58, 12, LocaleController.isRTL ? 58 : 74, 0));
++
++            subtitleView = new TextView(context);
++            ThemeBind.textColor(subtitleView, Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider);
++            subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
++            subtitleView.setSingleLine(true);
++            subtitleView.setEllipsize(TextUtils.TruncateAt.END);
++            subtitleView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
++            addView(subtitleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
++                (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP,
++                LocaleController.isRTL ? 74 : 58, 35, LocaleController.isRTL ? 58 : 74, 10));
++
++            attachButton = new PollAttachButton(context, resourcesProvider, 42);
++            attachButton.setClickable(false);
++            attachButton.setFocusable(false);
++            addView(attachButton, LayoutHelper.createFrame(50, 50,
++                (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.CENTER_VERTICAL,
++                10, 0, 10, 0));
++        }
++
++        public void setData(String badgeLetter, int badgeColor, CharSequence title, CharSequence subtitle, PollAttachedMedia media, boolean needDivider) {
++            badgeView.setText(badgeLetter);
++            badgeView.setBackground(Theme.createRoundRectDrawable(dp(9), badgeColor));
++            titleView.setText(title);
++            final boolean hasSub = !TextUtils.isEmpty(subtitle);
++            subtitleView.setVisibility(hasSub ? View.VISIBLE : View.GONE);
++            if (hasSub) {
++                subtitleView.setText(subtitle);
++            }
++            FrameLayout.LayoutParams tlp = (FrameLayout.LayoutParams) titleView.getLayoutParams();
++            tlp.gravity = (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | (hasSub ? Gravity.TOP : Gravity.CENTER_VERTICAL);
++            tlp.topMargin = hasSub ? dp(12) : 0;
++            titleView.setLayoutParams(tlp);
++            attachButton.setAttachedMedia(media, false);
++            divider = needDivider;
++            invalidate();
++        }
++
++        @Override
++        protected void dispatchDraw(@NonNull Canvas canvas) {
++            super.dispatchDraw(canvas);
++            if (divider) {
++                Paint dividerPaint = resourcesProvider != null ? resourcesProvider.getPaint(Theme.key_paint_divider) : Theme.dividerPaint;
++                if (dividerPaint == null) {
++                    dividerPaint = Theme.dividerPaint;
++                }
++                if (dividerPaint != null) {
++                    canvas.drawLine(LocaleController.isRTL ? 0 : dp(58), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? dp(58) : 0), getMeasuredHeight() - 1, dividerPaint);
++                }
++            }
++        }
++    }
++
++    /** Kaven A/B polls: header row for an extra follow-up question ("Question 2" + Remove). */
++    private class KavenExtraHeaderCell extends FrameLayout {
++        private final TextView titleView;
++        private final TextView removeView;
++
++        public KavenExtraHeaderCell(Context context) {
++            super(context);
++            setMinimumHeight(dp(42));
++
++            titleView = new TextView(context);
++            titleView.setTypeface(AndroidUtilities.bold());
++            titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
++            ThemeBind.textColor(titleView, Theme.key_windowBackgroundWhiteBlueHeader, resourcesProvider);
++            titleView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
++            addView(titleView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,
++                (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL,
++                21, 12, 21, 4));
++
++            removeView = new TextView(context);
++            removeView.setText(getString(R.string.KavenPollRemoveQuestion));
++            removeView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
++            ThemeBind.textColor(removeView, Theme.key_text_RedRegular, resourcesProvider);
++            removeView.setPadding(dp(8), dp(6), dp(8), dp(6));
++            addView(removeView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,
++                (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.CENTER_VERTICAL,
++                13, 8, 13, 0));
++        }
++
++        public void setData(CharSequence title, Runnable onRemove) {
++            titleView.setText(title);
++            removeView.setOnClickListener(v -> {
++                if (onRemove != null) {
++                    onRemove.run();
++                }
++            });
++        }
++    }
++
++    /** Kaven A/B polls: text field row for an extra follow-up question or one of its answers. */
++    private class KavenExtraEditCell extends FrameLayout {
++        private final EditTextBoldCursor editText;
++        private final ImageView deleteView;
++        private boolean ignoreTextChange;
++        private boolean divider;
++        private Utilities.Callback<CharSequence> onTextChanged;
++        private Runnable onDelete;
++
++        public KavenExtraEditCell(Context context) {
++            super(context);
++            setMinimumHeight(dp(48));
++
++            editText = new EditTextBoldCursor(context) {
++                @Override
++                public boolean onTouchEvent(MotionEvent event) {
++                    if (event.getAction() == MotionEvent.ACTION_UP) {
++                        parentAlert.makeFocusable(this, true);
++                    }
++                    return super.onTouchEvent(event);
++                }
++            };
++            editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
++            editText.setBackground(null);
++            editText.setPadding(0, dp(12), 0, dp(12));
++            editText.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
++            editText.setMaxLines(4);
++            editText.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
++            ThemeBind.textColor(editText, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
++            editText.setHintTextColor(getThemedColor(Theme.key_windowBackgroundWhiteHintText));
++            editText.setCursorColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
++            editText.setCursorSize(dp(20));
++            editText.setCursorWidth(1.5f);
++            editText.addTextChangedListener(new TextWatcher() {
++                @Override
++                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
++                @Override
++                public void onTextChanged(CharSequence s, int start, int before, int count) {}
++                @Override
++                public void afterTextChanged(Editable s) {
++                    if (!ignoreTextChange && onTextChanged != null) {
++                        onTextChanged.run(s != null ? s.toString() : "");
++                    }
++                }
++            });
++            addView(editText, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
++                (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL,
++                LocaleController.isRTL ? 48 : 21, 0, LocaleController.isRTL ? 21 : 48, 0));
++
++            deleteView = new ImageView(context);
++            deleteView.setScaleType(ImageView.ScaleType.CENTER);
++            deleteView.setImageResource(R.drawable.msg_close);
++            deleteView.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_windowBackgroundWhiteGrayIcon), PorterDuff.Mode.MULTIPLY));
++            deleteView.setOnClickListener(v -> {
++                if (onDelete != null) {
++                    onDelete.run();
++                }
++            });
++            addView(deleteView, LayoutHelper.createFrame(40, 40,
++                (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.CENTER_VERTICAL,
++                8, 0, 8, 0));
++        }
++
++        public void setBind(CharSequence text, String hint, int maxLen, boolean showDelete, boolean needDivider,
++                            Utilities.Callback<CharSequence> textCallback, Runnable deleteCallback) {
++            onTextChanged = textCallback;
++            onDelete = deleteCallback;
++            divider = needDivider;
++            deleteView.setVisibility(showDelete ? View.VISIBLE : View.GONE);
++            editText.setFilters(new InputFilter[] { new InputFilter.LengthFilter(maxLen) });
++            editText.setHint(hint);
++            final String value = text != null ? text.toString() : "";
++            if (!TextUtils.equals(editText.getText(), value)) {
++                ignoreTextChange = true;
++                editText.setText(value);
++                ignoreTextChange = false;
++            }
++            invalidate();
++        }
++
++        @Override
++        protected void dispatchDraw(@NonNull Canvas canvas) {
++            super.dispatchDraw(canvas);
++            if (divider) {
++                Paint dividerPaint = resourcesProvider != null ? resourcesProvider.getPaint(Theme.key_paint_divider) : Theme.dividerPaint;
++                if (dividerPaint == null) {
++                    dividerPaint = Theme.dividerPaint;
++                }
++                if (dividerPaint != null) {
++                    canvas.drawLine(LocaleController.isRTL ? 0 : dp(21), getMeasuredHeight() - 1, getMeasuredWidth() - (LocaleController.isRTL ? dp(21) : 0), getMeasuredHeight() - 1, dividerPaint);
++                }
++            }
++        }
++    }
++
+     private Drawable addOptionCircleDrawable, addOptionPlusDrawable;
+     private int addOptionCircleColor, addOptionPlusColor;
+ 
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/poll/PollContentDrawable.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/poll/PollContentDrawable.java
+index fb8b891..029e798 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/poll/PollContentDrawable.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/poll/PollContentDrawable.java
+@@ -2,13 +2,19 @@ package org.telegram.ui.Components.poll;
+ 
+ import static org.telegram.messenger.AndroidUtilities.dp;
+ 
++import android.graphics.Bitmap;
++import android.graphics.BitmapShader;
+ import android.graphics.Canvas;
+ import android.graphics.Color;
+ import android.graphics.ColorFilter;
++import android.graphics.Matrix;
+ import android.graphics.Paint;
+ import android.graphics.PixelFormat;
+ import android.graphics.Rect;
++import android.graphics.RectF;
++import android.graphics.Shader;
+ import android.graphics.drawable.Drawable;
++import android.text.TextPaint;
+ import android.text.TextUtils;
+ import android.view.MotionEvent;
+ import android.view.ViewGroup;
+@@ -23,11 +29,14 @@ import org.telegram.messenger.FileLoader;
+ import org.telegram.messenger.ImageLoader;
+ import org.telegram.messenger.ImageLocation;
+ import org.telegram.messenger.ImageReceiver;
++import org.telegram.messenger.LocaleController;
+ import org.telegram.messenger.MediaController;
+ import org.telegram.messenger.MessageObject;
+ import org.telegram.messenger.R;
+ import org.telegram.messenger.SvgHelper;
++import org.telegram.messenger.Utilities;
+ import org.telegram.messenger.WebFile;
++import org.telegram.messenger.kaven.KavenAbPolls;
+ import org.telegram.tgnet.TLRPC;
+ import org.telegram.ui.ActionBar.Theme;
+ import org.telegram.ui.Components.ClipRoundedDrawable;
+@@ -461,7 +470,11 @@ public class PollContentDrawable extends Drawable implements DownloadController.
+         } else {
+             imageReceiver.setAlpha(alpha / 255f);
+             imageReceiver.setImageCoords(bounds);
+-            imageReceiver.draw(canvas);
++            if (kavenBlurred) {
++                kavenDrawBlurred(canvas, bounds);
++            } else {
++                imageReceiver.draw(canvas);
++            }
+ 
+             if (isLocation && redLocationIcon != null) {
+                 int w = (int) (redLocationIcon.getIntrinsicWidth() * 0.8f);
+@@ -477,6 +490,7 @@ public class PollContentDrawable extends Drawable implements DownloadController.
+                 bounds.centerX() + dp(22), bounds.centerY() + dp(22));
+ 
+             if (isVideo && videoDurationText != null) {
++                kavenUpdateVideoBadge();
+                 canvas.drawRoundRect(
+                     bounds.left + dp(6),
+                     bounds.top + dp(6),
+@@ -521,6 +535,93 @@ public class PollContentDrawable extends Drawable implements DownloadController.
+         }
+     }
+ 
++    /** Kaven A/B polls (KAVEN.md): while a version's video locks the vote, its duration badge says to watch it. */
++    private boolean kavenVideoLocked;
++    private String kavenBadgeString;
++
++    public void setKavenVideoLocked(boolean locked) {
++        kavenVideoLocked = locked;
++    }
++
++    private void kavenUpdateVideoBadge() {
++        if (kavenVideoLocked && messageObject != null && KavenAbPolls.lockReason(messageObject, messageObject.currentAccount) != KavenAbPolls.LOCK_VIDEO) {
++            kavenVideoLocked = false; // played to the end in the viewer, or voted
++        }
++        final String duration = AndroidUtilities.formatLongDuration(videoDuration);
++        final String text = kavenVideoLocked ? duration + " · " + LocaleController.getString(R.string.KavenPollWatchHint) : duration;
++        if (!text.equals(kavenBadgeString)) {
++            kavenBadgeString = text;
++            videoDurationText.setText(text);
++        }
++    }
++
++    /** Kaven A/B polls (KAVEN.md): draw the picture blurred, with a hint, until the reader taps it. */
++    public boolean kavenBlurred;
++    private Bitmap kavenBlurSource;
++    private Bitmap kavenBlurBitmap;
++    private Paint kavenBlurPaint;
++    private Paint kavenDimPaint;
++    private Paint kavenPillPaint;
++    private TextPaint kavenHintPaint;
++    private final Matrix kavenBlurMatrix = new Matrix();
++    private final RectF kavenRect = new RectF();
++    private final RectF kavenBitmapRect = new RectF();
++
++    /** Never draws the picture itself: a blurred copy once it has loaded, a dim plate before that. */
++    private void kavenDrawBlurred(Canvas canvas, Rect bounds) {
++        if (kavenDimPaint == null) {
++            kavenBlurPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
++            kavenDimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
++            kavenDimPaint.setColor(0x4D000000);
++            kavenPillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
++            kavenPillPaint.setColor(0x8C000000);
++            kavenHintPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
++            kavenHintPaint.setColor(Color.WHITE);
++            kavenHintPaint.setTextSize(dp(14));
++            kavenHintPaint.setTypeface(AndroidUtilities.bold());
++        }
++        final Bitmap source = imageReceiver.getBitmap();
++        if (source != null && !source.isRecycled() && source != kavenBlurSource) {
++            kavenBlurSource = source;
++            kavenBlurBitmap = kavenBlur(source);
++        }
++        kavenRect.set(bounds);
++        final int[] radii = imageReceiver.getRoundRadius();
++        final float radius = radii != null && radii.length > 0 ? radii[0] : dp(6);
++        if (kavenBlurBitmap != null) {
++            final BitmapShader shader = new BitmapShader(kavenBlurBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
++            kavenBitmapRect.set(0, 0, kavenBlurBitmap.getWidth(), kavenBlurBitmap.getHeight());
++            kavenBlurMatrix.setRectToRect(kavenBitmapRect, kavenRect, Matrix.ScaleToFit.FILL);
++            shader.setLocalMatrix(kavenBlurMatrix);
++            kavenBlurPaint.setShader(shader);
++            kavenBlurPaint.setAlpha(alpha);
++            canvas.drawRoundRect(kavenRect, radius, radius, kavenBlurPaint);
++        }
++        canvas.drawRoundRect(kavenRect, radius, radius, kavenDimPaint);
++        final String hint = LocaleController.getString(R.string.KavenPollRevealHint);
++        final float textWidth = kavenHintPaint.measureText(hint);
++        final float pillWidth = textWidth + dp(28);
++        final float pillHeight = dp(34);
++        final float cx = kavenRect.centerX();
++        final float cy = kavenRect.centerY();
++        canvas.drawRoundRect(cx - pillWidth / 2, cy - pillHeight / 2, cx + pillWidth / 2, cy + pillHeight / 2, pillHeight / 2, pillHeight / 2, kavenPillPaint);
++        canvas.drawText(hint, cx - textWidth / 2, cy - (kavenHintPaint.descent() + kavenHintPaint.ascent()) / 2, kavenHintPaint);
++    }
++
++    /** A heavily blurred copy: shrunk to a sixteenth, stack-blurred, then stretched back when drawn. */
++    private static Bitmap kavenBlur(Bitmap source) {
++        try {
++            final int width = Math.max(4, source.getWidth() / 16);
++            final int height = Math.max(4, source.getHeight() / 16);
++            final Bitmap small = Bitmap.createScaledBitmap(source, width, height, true);
++            final Bitmap blurred = small.getConfig() == Bitmap.Config.ARGB_8888 && small.isMutable() ? small : small.copy(Bitmap.Config.ARGB_8888, true);
++            Utilities.stackBlurBitmap(blurred, Math.max(3, Math.min(width, height) / 4));
++            return blurred;
++        } catch (Throwable e) {
++            return null;
++        }
++    }
++
+     public boolean isFile() {
+         return isFile;
+     }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
+index 1e4ad20..d6c792c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
+@@ -207,6 +207,7 @@ import org.telegram.messenger.video.OldVideoPlayerRewinder;
+ import org.telegram.messenger.video.VideoAds;
+ import org.telegram.messenger.video.VideoFramesRewinder;
+ import org.telegram.messenger.video.VideoPlayerRewinder;
++import org.telegram.messenger.kaven.KavenAbPolls;
+ import org.telegram.tgnet.ConnectionsManager;
+ import org.telegram.tgnet.TLObject;
+ import org.telegram.tgnet.TLRPC;
+@@ -1551,6 +1552,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+                         updateVideoPlayerTime();
+                     }
+                 } else {
++                    // Kaven: a poll version's video unlocks the vote once played to the end (KAVEN.md).
++                    KavenAbPolls.onVideoProgress(currentMessageObject, getCurrentVideoPosition(), getVideoDuration());
+                     float progress = getCurrentVideoPosition() / (float) getVideoDuration();
+                     if (shownControlsByEnd && !actionBarWasShownBeforeByEnd) {
+                         progress = 0;
+@@ -10292,6 +10295,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+             isPlaying = false;
+             AndroidUtilities.cancelRunOnUIThread(updateProgressRunnable);
+             if (playbackState == ExoPlayer.STATE_ENDED) {
++                KavenAbPolls.onVideoEnded(currentMessageObject);
+                 if (isCurrentVideo) {
+                     if (!videoTimelineView.isDragging()) {
+                         videoTimelineView.setProgress(videoTimelineView.getLeftProgress());
+diff --git a/TMessagesProj/src/main/res/values/strings.xml b/TMessagesProj/src/main/res/values/strings.xml
+index e4f8cf6..4952951 100644
+--- a/TMessagesProj/src/main/res/values/strings.xml
++++ b/TMessagesProj/src/main/res/values/strings.xml
+@@ -11679,4 +11679,124 @@
+     <string name="FpnvConsentSimSlot">SIM Slot</string>
+     <string name="FpnvConsentSimSlotValue">SIM %1$d</string>
+     <string name="FpnvConsentPhoneNumber">Phone Number</string>
++    <!-- Kaven A/B polls (KAVEN.md) -->
++    <string name="KavenPollVersions">A/B Test</string>
++    <string name="KavenPollVersionsInfo">Split readers across versions</string>
++    <string name="KavenPollVersionBHint">Version B (variant)</string>
++    <string name="KavenPollNeutralHint">Neutral</string>
++    <string name="KavenPollVersionsNoMedia">Answer media is not available in A/B tests.</string>
++    <string name="KavenPollRevealHint">Tap to reveal</string>
++    <string name="KavenPollRevealFirst">Reveal picture to vote</string>
++    <string name="KavenPollWithVersions">A/B test</string>
++    <string name="KavenPollVersionsPosted">A/B test posted · Viewing %2$s</string>
++    <string name="KavenPollVersionsPostedNeutral">A/B test posted · Viewing Neutral</string>
++    <string name="KavenPollWatchHint">Watch to vote</string>
++    <string name="KavenPollWatchFirst">Watch video to vote</string>
++    <string name="KavenPollModeWording">Wording</string>
++    <string name="KavenPollModePicture">Picture</string>
++    <string name="KavenPollModeVideo">Video</string>
++    <string name="KavenPollModeHintWording">Compare two phrasings of your question · same answers</string>
++    <string name="KavenPollModeHintPicture">Compare blurred pictures · revealed before voting</string>
++    <string name="KavenPollModeHintVideo">Compare video clips · watched to the end before voting</string>
++    <string name="KavenPollQuestionHeaderWording">Questions</string>
++    <string name="KavenPollQuestionHeaderShared">Question</string>
++    <string name="KavenPollVersionAWordingHint">Version A (control)</string>
++    <string name="KavenPollVersionBWordingHint">Version B (variant)</string>
++    <string name="KavenPollVersionAPicture">Version A (control)</string>
++    <string name="KavenPollVersionBPicture">Version B (variant)</string>
++    <string name="KavenPollNeutralPicture">Neutral</string>
++    <string name="KavenPollVersionAVideo">Version A (control)</string>
++    <string name="KavenPollVersionBVideo">Version B (variant)</string>
++    <string name="KavenPollNeutralVideo">Neutral</string>
++    <string name="KavenPollPickPicture">Add picture</string>
++    <string name="KavenPollPickPictureOptional">Optional</string>
++    <string name="KavenPollPickVideo">Add video</string>
++    <string name="KavenPollPickVideoOptional">Optional</string>
++    <string name="KavenPollPictureSelected">Picture selected</string>
++    <string name="KavenPollVideoSelected">Video selected</string>
++    <string name="KavenPollVersionsFooterWording"></string>
++    <string name="KavenPollVersionsFooterPicture"></string>
++    <string name="KavenPollVersionsFooterVideo"></string>
++    <string name="KavenPollPickPictureError">Pick a picture for a picture test.</string>
++    <string name="KavenPollPickVideoError">Pick a video for a video test.</string>
++    <string name="KavenPollVersionBWordingNeeded">Write wording for version B.</string>
++    <string name="KavenPollPicturesNeeded">Pick a picture for both version A and version B.</string>
++    <string name="KavenPollVideosNeeded">Pick a video for both version A and version B.</string>
++    <string name="KavenPollWordingNoMedia">Remove media or switch to Picture or Video.</string>
++    <string name="KavenPollAnonymousTitle">Anonymous voting</string>
++    <string name="KavenPollAnonymousInfo">Channel polls don\'t show voters.</string>
++    <string name="KavenPollAddQuestion">Add question</string>
++    <string name="KavenPollExtraQuestionsInfo"></string>
++    <string name="KavenPollQuestionHeader">Question %1$d</string>
++    <string name="KavenPollRemoveQuestion">Remove</string>
++    <string name="KavenPollFollowUpHint">Question</string>
++    <string name="KavenPollExtraOptionHint">Option %1$d</string>
++    <string name="KavenPollExtraQuestionNeeded">Fill in question %1$d and at least 2 answers, or remove it.</string>
++    <string name="KavenPollQuestionOf">Question %1$d of %2$d</string>
++    <string name="KavenPollQuestionNum">Question %1$d</string>
++    <string name="KavenPollMultiPosted">A/B test posted (%1$d questions) · Viewing %3$s</string>
++    <string name="KavenPollMultiPostedNeutral">A/B test posted (%1$d questions) · Viewing Neutral</string>
++    <string name="KavenPollPreviewVersions">Preview</string>
++    <string name="KavenPollPreviewTitle">Preview</string>
++    <string name="KavenPollPreviewVersionA">Version A</string>
++    <string name="KavenPollPreviewVersionB">Version B</string>
++    <string name="KavenPollPreviewNeutral">Neutral</string>
++    <string name="KavenPollPreviewResultsHidden">Results hidden until close</string>
++    <string name="KavenPollPreviewWordingNote"></string>
++    <string name="KavenPollPreviewPictureNote"></string>
++    <string name="KavenPollPreviewVideoNote"></string>
++    <string name="KavenPollPreviewFollowUpNote"></string>
++    <string name="KavenPollPreviewWatched">Watched · Unlocked</string>
++    <string name="KavenPollPreviewPost">Post</string>
++    <string name="KavenPollPreviewPostMulti">Post</string>
++    <string name="KavenPollCompareVersions">A/B Results</string>
++    <string name="KavenPollTabCompare">Compare</string>
++    <string name="KavenPollResultsHeadline">Version %1$s got %2$d points more \'%3$s\' than %4$s, range %5$d to %6$d.</string>
++    <string name="KavenPollResultsTooClose">Too close to call</string>
++    <string name="KavenPollResultsTooCloseSub">%1$s pts · \'%2$s\'</string>
++    <string name="KavenPollResultsConfidenceNote">95% confidence interval</string>
++    <string name="KavenPollResultsCiRange">95%% CI · %1$s to %2$s pts</string>
++    <string name="KavenPollResultsClearWinner">Clear winner</string>
++    <string name="KavenPollResultsInconclusiveBadge">Too close to call</string>
++    <string name="KavenPollResultsWinnerTag">★ Winner</string>
++    <string name="KavenPollResultsLeadsOn">Version %1$s leads · \'%2$s\'</string>
++    <string name="KavenPollResultsALeads">← A leads</string>
++    <string name="KavenPollResultsBLeads">B leads →</string>
++    <string name="KavenPollResultsModeAbsolute">pts</string>
++    <string name="KavenPollResultsModeRelative">%</string>
++    <string name="KavenPollResultsRelativeLift">%1$s lift · \'%2$s\'</string>
++    <string name="KavenPollResultsSplitLabel">Split</string>
++    <string name="KavenPollResultsRevealedShort">Revealed</string>
++    <string name="KavenPollResultsWatchedShort">Watched</string>
++    <string name="KavenPollResultsMarginShort">95% margin</string>
++    <string name="KavenPollResultsScrubHint">Drag chart to inspect hourly votes</string>
++    <string name="KavenPollResultsVotesCount">%1$s votes</string>
++    <string name="KavenPollResultsRange">%1$s to %2$s</string>
++    <string name="KavenPollResultsAnswersTitle">Answers by version</string>
++    <string name="KavenPollResultsAnswersSingle">Answers</string>
++    <string name="KavenPollResultsVersusNeutral">Against neutral</string>
++    <string name="KavenPollResultsVsNeutralRow">Version %1$s vs Neutral</string>
++    <string name="KavenPollResultsOverTime">Votes over time</string>
++    <string name="KavenPollResultsByCountry">By country</string>
++    <string name="KavenPollResultsByLanguage">By language</string>
++    <string name="KavenPollResultsTotalVotes">Total votes</string>
++    <string name="KavenPollResultsRevealedBeforeVote">Revealed before voting</string>
++    <string name="KavenPollResultsWatchedBeforeVote">Watched before voting</string>
++    <string name="KavenPollResultsShareOfTotal">Share of total</string>
++    <string name="KavenPollResultsExport">Export results</string>
++    <string name="KavenPollResultsExportTitle">Export poll results</string>
++    <string name="KavenPollResultsExportCsv">CSV (.csv)</string>
++    <string name="KavenPollResultsExportCsvSub">One row per vote, no names</string>
++    <string name="KavenPollResultsExportExcel">Excel (.xlsx)</string>
++    <string name="KavenPollResultsExportExcelSub">Summary with ranges and vote rows</string>
++    <string name="KavenPollResultsExportImage">Results image (.png)</string>
++    <string name="KavenPollResultsExportImageSub">Compare chart ready to post</string>
++    <string name="KavenPollResultsExportFailed">Could not export results.</string>
++    <string name="KavenPollResultsTestWording">Wording test</string>
++    <string name="KavenPollResultsTestPicture">Picture test</string>
++    <string name="KavenPollResultsTestVideo">Video test</string>
++    <string name="KavenPollResultsVersionsMeta">%1$s · %2$d versions · %3$s votes</string>
++    <string name="KavenPollResultsNoDelta">Too close to call (%1$s to %2$s)</string>
++    <string name="KavenPollResultsPointsRange">%1$s pts (range %2$s to %3$s)</string>
++    <string name="KavenPollResultsFooter">Kaven · A/B Poll Results</string>
+ </resources>
