@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="520" height="76" viewBox="0 0 520 76" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <title>Kaven — A/B Polls for Telegram Channels</title>
+  <defs>
+    <linearGradient id="obs" x1="36" y1="5" x2="36" y2="71" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#181C26"/>
+      <stop offset="100%" stop-color="#0A0C12"/>
+    </linearGradient>
+    <radialGradient id="sh" cx="36" cy="5" r="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="3" y="5" width="66" height="66" rx="15" fill="url(#obs)"/>
+  <rect x="3" y="5" width="66" height="66" rx="15" fill="url(#sh)"/>
+  <rect x="3.75" y="5.75" width="64.5" height="64.5" rx="14.25" stroke="rgba(15,23,42,0.12)" stroke-width="1.5"/>
+  <path d="M34.81,20.16 L15.50,51.73 L56.50,51.73 L37.19,20.16 L37.19,29.43 L47.99,47.09 L24.01,47.09 L34.81,29.43 Z" fill="#FAFCFF"/>
+  <text x="88" y="38" fill="#0D1117" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="3.2">KAVEN</text>
+  <text x="89" y="61" fill="#57606A" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="500">Native A/B Polls for Telegram Channels · iOS &amp; Android</text>
+</svg>

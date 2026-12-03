@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <title>Kaven</title>
+  <defs>
+    <linearGradient id="obsidian" x1="512" y1="0" x2="512" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#181C26"/>
+      <stop offset="100%" stop-color="#0A0C12"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="512" cy="0" r="870" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="229" fill="url(#obsidian)"/>
+  <rect x="0" y="0" width="1024" height="1024" rx="229" fill="url(#sheen)"/>
+  <rect x="4" y="4" width="1016" height="1016" rx="225" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="8"/>
+  <path d="M493.59,235.76 L194.56,724.68 L829.44,724.68 L530.41,235.76 L530.41,379.35 L697.64,652.76 L326.36,652.76 L493.59,379.35 Z" fill="#FAFCFF"/>
+</svg>
