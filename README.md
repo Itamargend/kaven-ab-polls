@@ -6,7 +6,7 @@ Implemented end-to-end on both **iOS** (`TelegramMessenger/Telegram-iOS@24638bc`
 
 ![A/B Polls for Channels — Create, Split Readers, and Owner A/B Results](Media/preview.jpg)
 
-- **Demo video (`1920×1920`, 60 fps, 27 s):** [`Media/demo.mp4`](Media/demo.mp4)
+- **Demo video (`1920×1920`, 60 fps, 20 s):** [`Media/demo.mp4`](Media/demo.mp4)
 - **Full runnable forks (`ab-polls`):** [`Itamargend/Kaven-IOS`](https://github.com/Itamargend/Kaven-IOS/tree/ab-polls) ([diff](https://github.com/Itamargend/Kaven-IOS/compare/main...ab-polls)) · [`Itamargend/Kaven-ANDROID`](https://github.com/Itamargend/Kaven-ANDROID/tree/ab-polls) ([diff](https://github.com/Itamargend/Kaven-ANDROID/compare/main...ab-polls)) · [**Android `.apk` Release**](https://github.com/Itamargend/Kaven-ANDROID/releases/tag/v1.0-ab-polls)
 
 ---
@@ -67,7 +67,7 @@ kaven-ab-polls/
 ├── README.md
 ├── LICENSE
 ├── Media/
-│   ├── demo.mp4                               # 1920×1920 @ 60 fps, 27 s (5.4 MB)
+│   ├── demo.mp4                               # 1920×1920 @ 60 fps, 20 s (5.2 MB)
 │   └── preview.jpg                            # 2400×800 3-panel visual strip
 ├── ios/
 │   ├── Feature/
