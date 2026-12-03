@@ -6,7 +6,7 @@ Implemented end-to-end on both **iOS** (`TelegramMessenger/Telegram-iOS@24638bc`
 
 ![A/B Polls for Channels — Create, Split Readers, and Owner A/B Results](Media/preview.jpg)
 
-- **Demo video (`1920×1920`, 60 fps, 20 s):** [`Media/demo.mp4`](Media/demo.mp4)
+- **Demo video (`1920×1920`, 60 fps, 19 s):** [`Media/demo.mp4`](Media/demo.mp4)
 - **Full runnable forks (`ab-polls`):** [`Itamargend/Kaven-IOS`](https://github.com/Itamargend/Kaven-IOS/tree/ab-polls) ([diff](https://github.com/Itamargend/Kaven-IOS/compare/main...ab-polls)) · [`Itamargend/Kaven-ANDROID`](https://github.com/Itamargend/Kaven-ANDROID/tree/ab-polls) ([diff](https://github.com/Itamargend/Kaven-ANDROID/compare/main...ab-polls)) · [**Android `.apk` Release**](https://github.com/Itamargend/Kaven-ANDROID/releases/tag/v1.0-ab-polls)
 
 ---
@@ -67,7 +67,7 @@ kaven-ab-polls/
 ├── README.md
 ├── LICENSE
 ├── Media/
-│   ├── demo.mp4                               # 1920×1920 @ 60 fps, 20 s (5.2 MB)
+│   ├── demo.mp4                               # 1920×1920 @ 60 fps, 19 s (6.3 MB)
 │   └── preview.jpg                            # 2400×800 3-panel visual strip
 ├── ios/
 │   ├── Feature/
@@ -152,7 +152,7 @@ If you want to build and run directly without manual patching, use the standalon
 - **iOS fork:** [`Itamargend/Kaven-IOS`](https://github.com/Itamargend/Kaven-IOS/tree/ab-polls) (`ab-polls` branch)
 - **Android fork:** [`Itamargend/Kaven-ANDROID`](https://github.com/Itamargend/Kaven-ANDROID/tree/ab-polls) (`ab-polls` branch) + [**ready-to-install debug `.apk`**](https://github.com/Itamargend/Kaven-ANDROID/releases/tag/v1.0-ab-polls)
 
-To test **Reader A** vs **Reader B** on a single device in debug/simulator builds, place a single-line file `kaven_demo_reader.txt` containing `reader:A` or `reader:B` in the app's documents/files directory and relaunch; remove the file to return to Owner mode.
+To test **Reader A** vs **Reader B** on a single device in debug/simulator builds, place a single-line file `kaven_demo_reader.txt` containing `A` or `B` in the app's documents/files directory and relaunch; remove the file to return to Owner mode.
 
 ---
 
